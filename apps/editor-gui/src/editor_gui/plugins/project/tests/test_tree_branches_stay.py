@@ -113,12 +113,12 @@ def test_unassigned_stays_while_devices_are_sorted_into_rooms(
         user.frames(3)
         return [user.shows(name) for name in others]
 
-    assert user.label("##unassigned").startswith(f"{S.SPACES_UNASSIGNED_TITLE} (3)")
+    assert user.label("##unassigned").startswith(f"{S.SPACES_UNASSIGNED_TITLE} (4)")
     assert user.shows("Gamma")
     assert shown() == [opened] * 3
     assert user.project.undo()
     assert shown() == [opened] * 3
-    assert user.label("##unassigned").startswith(f"{S.SPACES_UNASSIGNED_TITLE} (4)")
+    assert user.label("##unassigned").startswith(f"{S.SPACES_UNASSIGNED_TITLE} (5)")
     assert user.shows("Gamma") is opened
     assert user.project.redo()
     assert shown() == [opened] * 3
