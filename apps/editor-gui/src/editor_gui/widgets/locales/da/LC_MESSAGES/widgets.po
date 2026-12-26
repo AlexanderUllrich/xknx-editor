@@ -271,24 +271,6 @@ msgstr "Høj"
 msgid "Alert"
 msgstr "Alarm"
 
-msgid "Hours"
-msgstr "Timer"
-
-msgid "Minutes"
-msgstr "Minutter"
-
-msgid "Seconds"
-msgstr "Sekunder"
-
-msgid "x 100 ms"
-msgstr "x 100 ms"
-
-msgid "x 10 ms"
-msgstr "x 10 ms"
-
-msgid "Milliseconds"
-msgstr "Millisekunder"
-
 msgid "Bold"
 msgstr "Fed type"
 

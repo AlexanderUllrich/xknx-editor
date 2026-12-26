@@ -344,22 +344,6 @@ class WidgetStrings(BaseStrings):
         """Page for parameters that belong to no channel or parameter page."""
         return _("General")
 
-    def time_unit(self, unit: str) -> str:
-        """Name of a time parameter's unit shown next to its value."""
-        names = {
-            "Hours": _("Hours"),
-            "Minutes": _("Minutes"),
-            "Seconds": _("Seconds"),
-            "HundredMilliseconds": _("x 100 ms"),
-            "TenMilliseconds": _("x 10 ms"),
-            "Milliseconds": _("Milliseconds"),
-        }
-        # The packed units are stored as a count of seconds or of milliseconds.
-        names["PackedDaysHoursMinutesAndSeconds"] = names["Seconds"]
-        names["PackedSecondsAndMilliseconds"] = names["Milliseconds"]
-        names["PackedMinutesSecondsAndMilliseconds"] = names["Milliseconds"]
-        return names.get(unit, unit)
-
     @property
     def DPT_VALUE_NOT_A_NUMBER(self) -> str:
         return _("Enter a number.")

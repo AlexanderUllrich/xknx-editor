@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 from fastmcp import Client
 
+from editor_gui import strings
 from editor_gui.device_info import serial_to_project
 from editor_gui.parameter_search import is_changed, value_display
 from editor_gui.plugins.cockpit.service import CockpitService
@@ -69,6 +70,12 @@ _PARAMETERS = {
         "1.5",
         "",
     ),
+    # A time without a display format.
+    "Delay": (
+        '<TypeTime SizeInBit="16" Unit="Minutes" minInclusive="0" maxInclusive="600" />',
+        "5",
+        "",
+    ),
 }
 _REF = {
     name: f"{_APP}_P-{number}_R-{number}" for number, name in enumerate(_PARAMETERS, 1)
@@ -90,7 +97,7 @@ def _application_xml(number: int, version: int, _replaces: str) -> str:
         )
         refs += f'<ParameterRef Id="{app}_P-{n}_R-{n}" RefId="{app}_P-{n}" />'
     shown = "".join(
-        f'<ParameterRefRef RefId="{app}_P-{n}_R-{n}" />' for n in range(1, 6)
+        f'<ParameterRefRef RefId="{app}_P-{n}_R-{n}" />' for n in (1, 2, 3, 4, 5, 7)
     )
     return products._manufacturer(  # pyright: ignore[reportPrivateUsage]
         f"""<ApplicationPrograms><ApplicationProgram Id="{app}" ApplicationNumber="{number}"
@@ -167,7 +174,12 @@ def bench(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[_Bench]:
 
 def test_values_are_shown_as_on_the_parameter_page(bench: _Bench) -> None:
     bench.store(
-        bench.b, Mode="2", Lock="1", Follow_up="600", Setpoint="2.150000000000000E+001"
+        bench.b,
+        Mode="2",
+        Lock="1",
+        Follow_up="600",
+        Setpoint="2.150000000000000E+001",
+        Delay="10",
     )
     shown = {
         name: (row.a, row.b)
@@ -179,7 +191,16 @@ def test_values_are_shown_as_on_the_parameter_page(bench: _Bench) -> None:
         "Lock": ("Off", "On"),
         "Follow-up": ("00:05:00", "00:10:00"),
         "Setpoint": ("21 °C", "21.5 °C"),
+        "Delay": ("5 Minutes", "10 Minutes"),
     }
+
+
+def test_the_unit_of_a_time_is_in_the_language(
+    bench: _Bench, request: pytest.FixtureRequest
+) -> None:
+    request.addfinalizer(lambda: strings.set_locale("en"))
+    strings.set_locale("de")
+    assert bench.rows()["Delay"].a == "5 Minuten"
 
 
 def test_options_with_the_same_text_are_told_apart(bench: _Bench) -> None:

@@ -24,6 +24,9 @@ from editor_gui.device import (
 from editor_gui.device_info import application_version_text
 from editor_gui.float_format import same_number
 from editor_gui.parameter_search import is_decimal, value_display
+from editor_gui.strings import S
+from editor_gui.time_format import time_pattern, unit_ms
+from xknxeditor.prod.parser_v2.ui.parameter import TimeWidget
 
 if TYPE_CHECKING:
     from xknxeditor.prod.parser_v2.ui import UiParameter
@@ -220,8 +223,15 @@ def snapshot_device(
 
 
 def _parameter_text(param: UiParameter) -> str:
-    """The value of ``param`` as the parameter page shows it, with the text after its field."""
+    """The value of ``param`` as the parameter page shows it, with the text after its field and
+    the unit of a time that has no display format."""
     text = value_display(param, param.value)
+    widget = param.widget
+    if text and isinstance(widget, TimeWidget):
+        unit = widget.unit.value
+        hint = widget.hint.value if widget.hint is not None else None
+        if unit_ms(unit) is None or time_pattern(hint) is None:
+            text = f"{text} {S.time_unit(unit)}"
     return f"{text} {param.suffix}" if text and param.suffix else text
 
 

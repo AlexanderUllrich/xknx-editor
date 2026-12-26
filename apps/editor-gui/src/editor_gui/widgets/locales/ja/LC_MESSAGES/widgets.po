@@ -271,24 +271,6 @@ msgstr "高"
 msgid "Alert"
 msgstr "アラーム"
 
-msgid "Hours"
-msgstr "時間"
-
-msgid "Minutes"
-msgstr "分"
-
-msgid "Seconds"
-msgstr "秒"
-
-msgid "x 100 ms"
-msgstr "x 100 ms"
-
-msgid "x 10 ms"
-msgstr "x 10 ms"
-
-msgid "Milliseconds"
-msgstr "ミリ秒"
-
 msgid "Bold"
 msgstr "太字"
 

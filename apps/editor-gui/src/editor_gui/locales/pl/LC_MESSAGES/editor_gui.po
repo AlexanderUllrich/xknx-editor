@@ -31,6 +31,24 @@ msgstr "Wył"
 msgid "On"
 msgstr "Wł"
 
+msgid "Hours"
+msgstr "Godziny"
+
+msgid "Minutes"
+msgstr "Minuty"
+
+msgid "Seconds"
+msgstr "Sekundy"
+
+msgid "x 100 ms"
+msgstr "x 100 ms"
+
+msgid "x 10 ms"
+msgstr "x 10 ms"
+
+msgid "Milliseconds"
+msgstr "Milisekundy"
+
 msgid "No matches"
 msgstr "Brak trafień"
 
