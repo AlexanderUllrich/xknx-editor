@@ -84,6 +84,10 @@ if TYPE_CHECKING:
 __all__ = ["UndoPasteMixin"]
 
 
+class _NothingCopied(Exception):
+    """A paste made no copy: what it made for one is taken back."""
+
+
 class UndoPasteMixin(Declared):
     def _device_history_name(self, node_id: int) -> str:
         """The device's name as the history names it: its own, else its default one."""
@@ -371,7 +375,7 @@ class UndoPasteMixin(Declared):
         individual address (see :data:`.paste.Shortfall`).
         Raises ``PasteError`` when the paste cannot be made and
         ``SecurityTablesFull`` when the security tables of a device have no room for it.
-        Whatever ends it, nothing is changed then."""
+        Whatever ends it, nothing is changed then, nor when no copy can be made."""
         paster = self._paster(on_lost)
         if paster is None or not ids:
             return []
@@ -385,12 +389,15 @@ class UndoPasteMixin(Declared):
 
         def paste() -> list[int]:
             nonlocal made
-            with self.whole_copy():
+            # Without any copy the new group addresses and their group are taken back.
+            with contextlib.suppress(_NothingCopied), self.whole_copy():
                 if options.group_addresses is GroupAddressCopy.CREATE_NEW:
                     with self.one_undo_step():
                         paster.target_range(options, create=True)
                 with self.one_undo_step(label):
                     made = paster.paste(kind, ids, target, options)
+                if not made:
+                    raise _NothingCopied
             return made
 
         created = self._checked_steps(paste, [])
