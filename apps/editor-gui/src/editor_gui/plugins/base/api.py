@@ -46,6 +46,9 @@ class PluginAPI:
     # Runs a callable on the UI thread, where it is called too, once what the user is typing into a
     # field is stored: at once when nothing is.
     after_open_edit: Callable[[Callable[[], None]], None] | None = None
+    # Gives the field ``after_open_edit`` took the keyboard from the keyboard back (UI thread),
+    # when what it was left for did not happen.
+    resume_open_edit: Callable[[], None] | None = None
     # Whether ``run_background`` would run something now: it drops it while another task runs. Also
     # False while a dialog waits for the user, whose place the task's own question would take (a
     # file dialog of the system only on macOS, see ``file_dialogs.any_open``).

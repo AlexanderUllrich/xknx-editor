@@ -283,6 +283,7 @@ _ITEMS = (
     "slider_float",
     "text",
     "text_unformatted",
+    "text_colored",
 )
 
 
@@ -290,8 +291,9 @@ def _note_items(phone: Phone) -> None:
     from imgui_bundle import imgui
 
     def noted(real: Callable[..., Any]) -> Callable[..., Any]:
-        def item(label: str, *args: Any, **kwargs: Any) -> Any:
-            result = real(label, *args, **kwargs)
+        def item(*args: Any, **kwargs: Any) -> Any:
+            result = real(*args, **kwargs)
+            label = args[1] if real is text_colored else args[0]
             low, high = imgui.get_item_rect_min(), imgui.get_item_rect_max()
             window = imgui.internal.get_current_window()
             if real is begin_menu and result:
@@ -312,6 +314,7 @@ def _note_items(phone: Phone) -> None:
         return item
 
     begin_menu, menu_item = imgui.begin_menu, imgui.menu_item
+    text_colored = imgui.text_colored
     for name in _ITEMS:
         setattr(imgui, name, noted(getattr(imgui, name)))
 

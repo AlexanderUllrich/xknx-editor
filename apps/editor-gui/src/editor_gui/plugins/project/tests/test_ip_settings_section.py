@@ -13,6 +13,7 @@ from editor_gui.plugins.project.messages import S as M
 from editor_gui.plugins.project.service import IpSettings
 from editor_gui.plugins.project.strings import S
 from editor_gui.plugins.project.ui import configure
+from editor_gui.plugins.project.ui.refused_edit import refused_since
 
 _DEVICE = cast(Any, SimpleNamespace(node_id=3, app=None, name="IP router"))
 
@@ -165,6 +166,8 @@ def test_static_shows_its_addresses_and_keeps_rejected_text(
     assert section.changes == [{"default_gateway": "1.2.3."}]
     section.typed = None
     section.render()
+    # Ctrl+S tells it as long as it is there.
+    assert refused_since(imgui.get_frame_count()) == [M.CONFIGURE_IP_INVALID]
     # The rejected text stays in its field until it is changed.
     assert section.fields["##ip_default_gateway"] == "1.2.3."
 
@@ -188,6 +191,7 @@ def test_the_reason_goes_when_the_stored_value_is_typed_back(
     reasons.clear()
     section.render()
     assert reasons == []
+    assert refused_since(imgui.get_frame_count()) == []
     assert section.changes == [{"ip_address": "224.0.23.12"}]
 
 

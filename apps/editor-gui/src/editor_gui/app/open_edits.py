@@ -5,6 +5,7 @@ from imgui_bundle import imgui
 from editor_gui import web
 from editor_gui.app._declared import Declared
 from editor_gui.plugins.project.ui.configure import edit_being_stored
+from editor_gui.plugins.project.ui.refused_edit import typing_goes_on
 from editor_gui.window_title import wake
 
 # The field reports what was typed in the frame after it was left. One more, for a view that
@@ -36,10 +37,15 @@ def _text_field() -> int:
 
 
 def _type_on(field: int) -> None:
-    """Give the text field left last the keyboard again, unless another item has it by now."""
+    """Give the text field left last the keyboard again, unless the user has gone on elsewhere."""
     context = imgui.get_current_context()
-    if context.active_id != 0 or context.input_text_state.id_ != field:
+    if (
+        context.active_id != 0
+        or context.nav_id != field
+        or context.input_text_state.id_ != field
+    ):
         return
+    typing_goes_on(field)
     imgui.internal.activate_item_by_id(field)
     # Without this the whole text would be selected, and the next key would replace it.
     context.nav_next_activate_flags = int(
@@ -69,6 +75,7 @@ class OpenEditsMixin(Declared):
         keyboard back afterwards, with the cursor where it was."""
         if not self._after_edits:
             if not edit_open():
+                self._edits_field = 0
                 then()
                 return
             self._edits_asked_at = imgui.get_frame_count()
@@ -79,6 +86,14 @@ class OpenEditsMixin(Declared):
         if then not in self._after_edits:
             self._after_edits = (*self._after_edits, then)
         self._wake_for_edits()
+
+    def _resume_open_edit(self) -> None:
+        """Give the text field left last by ``_after_open_edit`` the keyboard back: what it was
+        left for did not happen (UI thread, also outside a frame)."""
+        field, self._edits_field = self._edits_field, 0
+        if field and not self._after_edits:
+            _type_on(field)
+            self._wake_for_edits()
 
     def _finish_open_edits(self) -> None:
         """At the end of every frame, when the fields have taken its input."""

@@ -242,6 +242,42 @@ def test_ctrl_s_tells_why_a_value_is_not_saved(tmp_path: Path) -> None:
     _run(tmp_path, _save_a_refused_value)
 
 
+def _save_a_taken_address(phone: Phone) -> Steps:
+    from editor_gui.plugins.project.messages import S as M
+    from editor_gui.strings import S
+
+    yield from _open_project(phone)
+    (first,) = phone.project.group_addresses
+    main, middle, sub = first.address.split("/")
+    phone.project.create_group_address(f"{main}/{middle}/{int(sub) + 1}", "Second")
+    second = next(ga for ga in phone.project.group_addresses if ga.id != first.id)
+    phone.project.select_element("group_address", second.id)
+    yield 20
+    yield from _type(phone, "##element_address", first.address)
+    yield from _ctrl_s(phone)
+    # The reason, in a toast and below the field, which has the keyboard and its old address.
+    (told,) = _toasts(phone)
+    assert told == M.GA_RENUMBER_FAILED
+    panel = phone.app._project_plugin._element_details
+    assert panel._error == told
+    assert next(
+        ga.address for ga in phone.project.group_addresses if ga.id == second.id
+    ) == (second.address)
+    # Nothing is refused any more once another address is entered.
+    free = f"{main}/{middle}/{int(sub) + 2}"
+    yield from _select_all(phone)
+    phone.send(t="text", s=free)
+    yield 4
+    yield from _ctrl_s(phone)
+    assert free in [ga.address for ga in phone.project.group_addresses]
+    assert S.SAVED_AUTOMATICALLY in _toasts(phone)
+    assert not panel._error
+
+
+def test_ctrl_s_tells_the_reason_shown_below_the_field(tmp_path: Path) -> None:
+    _run(tmp_path, _save_a_taken_address)
+
+
 def _escape_and_close(phone: Phone) -> Steps:
     yield from _select_device(phone)
     yield from _type(phone, _NAME, "Typed")
@@ -333,3 +369,39 @@ def test_another_project_opened_meanwhile_keeps_what_is_typed(
     tmp_path: Path, how: str
 ) -> None:
     _run(tmp_path, partial(_open_another, how), partial(_is_stored, "device name"))
+
+
+def _fail_to_open_another(what: str, phone: Phone) -> Steps:
+    """The change of the project an MCP client asks for fails while the user types: it is refused,
+    or the project is another one by then."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from editor_gui.plugins.mcp.context import change_project
+
+    yield from _select_device(phone)
+    file = phone.project.path
+    yield from _type(phone, _NAME, "Po")
+
+    def change() -> None:
+        if what == "reopened":
+            phone.project.open(file)
+        raise ValueError("no such file")
+
+    context = phone.app._runtime.mcp._context()
+    with ThreadPoolExecutor(1) as client:
+        done = client.submit(change_project, context, change, timeout=30.0)
+        yield from phone.until(done.done, "the answer")
+        assert str(done.exception()) == "no such file"
+    yield 6
+    phone.send(t="text", s="rch")
+    yield 4
+    yield from _ctrl_s(phone)
+    names = [device.name for device in phone.project.devices]
+    assert ("Porch" if what == "refused" else "Po") in names
+
+
+@pytest.mark.parametrize("what", ["refused", "reopened"])
+def test_typing_goes_on_when_another_project_could_not_be_opened(
+    tmp_path: Path, what: str
+) -> None:
+    _run(tmp_path, partial(_fail_to_open_another, what))

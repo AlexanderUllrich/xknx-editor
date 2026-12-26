@@ -493,6 +493,7 @@ class WiringMixin(Declared):
             run_short=self._run_short,
             after_background=self._after_bg,
             after_open_edit=self._after_open_edit,
+            resume_open_edit=self._resume_open_edit,
             can_run_background=self._can_run_bg,
             request_project_password=self._ask_project_password,
             request_vd_password=self._ask_vd_password,

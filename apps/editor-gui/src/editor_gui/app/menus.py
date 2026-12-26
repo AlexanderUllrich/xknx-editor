@@ -9,6 +9,7 @@ from editor_gui.app._declared import Declared
 from editor_gui.app.lifecycle import _any_popup_open  # pyright: ignore[reportPrivateUsage]
 from editor_gui.app.settings_pages import _MCP_SETTINGS_PAGE  # pyright: ignore[reportPrivateUsage]
 from editor_gui.cache import cache_dir
+from editor_gui.plugins.project.ui.refused_edit import refused_since
 from editor_gui.settings import config_dir
 from editor_gui.strings import S
 from editor_gui.theme import theme_menu_groups
@@ -92,7 +93,10 @@ class MenusMixin(Declared):
             and self._project_service.is_open
         ):
             told = {toast.key for toast in self._toasts.items}
-            self._after_open_edit(lambda: self._answer_save(told), keep_field=True)
+            asked = imgui.get_frame_count()
+            self._after_open_edit(
+                lambda: self._answer_save(told, asked), keep_field=True
+            )
         if imgui.get_io().want_text_input:
             return  # don't steal typing in text fields
         if ctrl and imgui.is_key_pressed(imgui.Key.comma):
@@ -110,15 +114,16 @@ class MenusMixin(Declared):
         ):
             self._export_knxproj()
 
-    def _answer_save(self, told: Collection[int]) -> None:
+    def _answer_save(self, told: Collection[int], asked: int) -> None:
         """Ctrl+S, once the field typed into has stored its value: the project is saved with every
         change, which a toast says, or asks where to keep a project that has no name yet. A value
         that was refused is not saved: the toast says why instead, unless one that is not among
-        ``told`` (their keys) does already."""
+        ``told`` (their keys) does already. ``asked`` is the frame of Ctrl+S: a field that shows
+        its reason beside it may have told it in the one before."""
         project = self._project_service
         if not project.is_open:
             return
-        refused = project.refused_inputs()
+        refused = [*project.refused_inputs(), *refused_since(asked - 1)]
         for text in refused[:_REFUSED_SHOWN]:
             if all(toast.text != text for toast in self._toasts.items):
                 self._warn_toast(text)

@@ -71,8 +71,8 @@ class _App:
         self.leaving()
         then()
 
-    def _answer_save(self, told: set[int]) -> None:
-        KnxGuiApp._answer_save(self, told)  # type: ignore[arg-type]  # pyright: ignore
+    def _answer_save(self, told: set[int], asked: int) -> None:
+        KnxGuiApp._answer_save(self, told, asked)  # type: ignore[arg-type]  # pyright: ignore
 
     @property
     def toasts(self) -> list[str]:

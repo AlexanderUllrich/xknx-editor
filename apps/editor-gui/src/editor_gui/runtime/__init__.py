@@ -51,6 +51,7 @@ class RuntimeHooks:
     run_short: Callable[[str, Callable[[], None]], None] | None = None
     after_background: Callable[[Callable[[], None]], None] | None = None
     after_open_edit: Callable[[Callable[[], None]], None] | None = None
+    resume_open_edit: Callable[[], None] | None = None
     can_run_background: Callable[[], bool] | None = None
     master_reloaded: Callable[[MasterData, MasterDataInfo], None] | None = None
     request_project_password: (
@@ -182,6 +183,7 @@ def build_runtime(
         run_short=hooks.run_short,
         after_background=hooks.after_background,
         after_open_edit=hooks.after_open_edit,
+        resume_open_edit=hooks.resume_open_edit,
         can_run_background=hooks.can_run_background,
         request_project_password=hooks.request_project_password,
         request_vd_password=hooks.request_vd_password,

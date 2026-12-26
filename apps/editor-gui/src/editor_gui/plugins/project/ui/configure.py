@@ -46,6 +46,7 @@ from editor_gui.plugins.project.ui.programming_led import (
     programming_led_button,
     programming_led_state,
 )
+from editor_gui.plugins.project.ui.refused_edit import refused
 from editor_gui.plugins.project.ui.status_field import status_combo
 from editor_gui.plugins.project.ui.tunnel_group_addresses import (
     ChangeGroupAddresses,
@@ -2287,7 +2288,8 @@ class ConfigurePanel:
             self._ip_buffers[field] = value
         if rejected and self._ip_error is not None:
             imgui.push_style_color(imgui.Col_.text, status_color("error"))
-            imgui.text_wrapped(self._ip_error[1])
+            # Its text is still in the field, so it is told as long as it is shown.
+            imgui.text_wrapped(refused(self._ip_error[1]))
             imgui.pop_style_color()
 
     def _ip_read_only(self, label: str, value: str) -> None:
@@ -2409,8 +2411,8 @@ class ConfigurePanel:
             and buffer != value
             and self._on_additional_address_change is not None
         ):
-            self._additional_error = (
-                self._on_additional_address_change(device, index, field, buffer) or ""
+            self._additional_error = refused(
+                self._on_additional_address_change(device, index, field, buffer)
             )
         if not imgui.is_item_active() and buffer != value:
             self._additional_buffers[key] = value
