@@ -405,3 +405,128 @@ def test_typing_goes_on_when_another_project_could_not_be_opened(
     tmp_path: Path, what: str
 ) -> None:
     _run(tmp_path, partial(_fail_to_open_another, what))
+
+
+def _send_text(phone: Phone, text: str) -> None:
+    for letter in text:
+        phone.send(t="text", s=letter)
+
+
+def _send_click(phone: Phone, label: str) -> None:
+    x, y = phone.middle(label)
+    phone.send(t="move", x=x, y=y)
+    for down in (True, False):
+        phone.send(t="button", b=0, d=down)
+
+
+def _fail_a_switch(phone: Phone, meanwhile: Callable[[], None]) -> Steps:
+    """An MCP client opens a project that is not there; ``meanwhile`` the user goes on, between
+    the field was left and gets the keyboard back."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from editor_gui.plugins.mcp.context import change_project
+
+    def change() -> None:
+        meanwhile()
+        raise ValueError("no such file")
+
+    context = phone.app._runtime.mcp._context()
+    with ThreadPoolExecutor(1) as client:
+        done = client.submit(change_project, context, change, timeout=30.0)
+        yield from phone.until(done.done, "the answer")
+        assert str(done.exception()) == "no such file"
+    yield 20
+
+
+def _save_and(phone: Phone, meanwhile: Callable[[], None], late: bool = False) -> Steps:
+    """Ctrl+S; ``meanwhile`` as above, or ``late``: in the frame that gives the keyboard back."""
+    for down in (True, False):
+        phone.send(t="mods", c=down, s=False, a=False, m=False)
+        phone.send(t="key", code="KeyS", d=down)
+    app = phone.app
+    yield from phone.until(
+        lambda: bool(app._after_edits) and app._edits_left_at is not None,
+        "the field to be left",
+    )
+    if late:
+        yield from phone.until(lambda: not app._after_edits, "the answer")
+    meanwhile()
+    yield 20
+
+
+_LEFT_BY: dict[str, Callable[[Phone, Callable[[], None]], Steps]] = {
+    "failed switch": _fail_a_switch,
+    "ctrl+s": _save_and,
+    "ctrl+s, late": partial(_save_and, late=True),
+}
+
+
+def _click_elsewhere(how: str, phone: Phone) -> Steps:
+    yield from _select_device(phone)
+    before = _device(phone).description
+    yield from _type(phone, _NAME, "Porch")
+    yield from _LEFT_BY[how](phone, lambda: _send_click(phone, "##description"))
+    yield from _select_all(phone)
+    phone.send(t="text", s="new")
+    yield 4
+    yield from _ctrl_s(phone)
+    assert before != "new"
+    assert (_device(phone).name, _device(phone).description) == ("Porch", "new")
+
+
+@pytest.mark.parametrize("how", _LEFT_BY)
+def test_a_click_into_another_field_meanwhile_counts(tmp_path: Path, how: str) -> None:
+    _run(tmp_path, partial(_click_elsewhere, how))
+
+
+def _type_meanwhile(how: str, phone: Phone) -> Steps:
+    yield from _select_device(phone)
+    yield from _type(phone, _NAME, "Wohn")
+    yield from _LEFT_BY[how](phone, lambda: _send_text(phone, "zimmer"))
+    _send_text(phone, " unten")
+    yield 10
+    yield from _ctrl_s(phone)
+    assert _device(phone).name == "Wohnzimmer unten"
+
+
+@pytest.mark.parametrize("how", _LEFT_BY)
+def test_letters_typed_meanwhile_are_not_lost(tmp_path: Path, how: str) -> None:
+    _run(tmp_path, partial(_type_meanwhile, how))
+
+
+def _input_goes_on(phone: Phone) -> Steps:
+    """A switch that never tells how it ended, and one that worked: input waits no longer."""
+    import time
+
+    yield from _select_device(phone)
+    yield from _type(phone, _NAME, "Porch")
+    left: list[bool] = []
+    phone.app._after_open_edit(lambda: left.append(True), resumable=True)
+    yield from phone.until(lambda: bool(left), "the field to be left")
+    assert phone.app._input_held_since is not None
+    start = time.monotonic()
+    yield from phone.until(
+        lambda: phone.app._input_held_since is None, "the end of the wait"
+    )
+    assert time.monotonic() - start > 0.5
+    # The user went on elsewhere: the field does not get the keyboard any more.
+    yield from phone.click("##description")
+    phone.app._resume_open_edit()
+    yield 6
+    yield from _select_all(phone)
+    phone.send(t="text", s="new")
+    yield 4
+    left.clear()
+    phone.app._after_open_edit(lambda: left.append(True), resumable=True)
+    yield from phone.until(lambda: bool(left), "the field to be left")
+    phone.app._drop_open_edit()
+    yield from phone.click(_NAME)
+    yield from _select_all(phone)
+    phone.send(t="text", s="Hall 2")
+    yield 4
+    yield from _ctrl_s(phone)
+    assert (_device(phone).name, _device(phone).description) == ("Hall 2", "new")
+
+
+def test_input_does_not_wait_for_ever(tmp_path: Path) -> None:
+    _run(tmp_path, _input_goes_on)

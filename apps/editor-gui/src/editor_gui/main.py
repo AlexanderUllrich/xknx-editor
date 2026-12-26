@@ -899,8 +899,10 @@ def _main() -> None:
         app.begin_frame()
         if frame_db_profiler.enabled:
             app.watch_db_frame()
+        app.hold_input_back()
 
     runner_params.callbacks.pre_new_frame = pre_new_frame
+    runner_params.callbacks.post_new_frame = app.return_held_input
 
     # Renderer backend: default is OpenGL3. In a VM (UTM/QEMU) or on Windows-on-ARM there is no
     # working OpenGL, but Windows always has a Direct3D software rasterizer (WARP). XKNX_RENDERER

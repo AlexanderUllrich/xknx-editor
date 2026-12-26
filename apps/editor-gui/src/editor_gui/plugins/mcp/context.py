@@ -312,11 +312,20 @@ def replace_project[R](
     stored.wait(_OPEN_EDIT_SECONDS)
 
     def resume() -> None:
-        if project.download_generation == session and ctx.api.resume_open_edit:
-            ctx.api.resume_open_edit()
+        if project.download_generation == session:
+            if ctx.api.resume_open_edit:
+                ctx.api.resume_open_edit()
+        elif ctx.api.drop_open_edit:
+            ctx.api.drop_open_edit()
+
+    def change_and_drop() -> R:
+        result = change()
+        if ctx.api.drop_open_edit:
+            ctx.api.drop_open_edit()
+        return result
 
     try:
-        return ctx.run_locked(change, timeout=timeout)
+        return ctx.run_locked(change_and_drop, timeout=timeout)
     except Exception:
         # The failure is what the client is told, also when the UI does not answer any more.
         with contextlib.suppress(Exception):
