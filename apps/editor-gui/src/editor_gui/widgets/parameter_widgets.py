@@ -817,6 +817,18 @@ def _time_format(widget: TimeWidget) -> str | None:
     return time_pattern(_hint(widget)) if known else None
 
 
+def _time_field_width(widget: TimeWidget, value: str) -> float:
+    """The width in which a field shows ``value`` and the longest time of its range in the format
+    of its hint; 0 for a number of its unit."""
+    if _time_format(widget) is None:
+        return 0.0
+    counts = (value, str(widget.min), str(widget.max))
+    texts = (format_time(n, widget.unit.value, _hint(widget)) for n in counts)
+    width = max(imgui.calc_text_size(text).x for text in texts)
+    # A pixel for the cursor behind the text.
+    return width + 2 * imgui.get_style().frame_padding.x + px(1)
+
+
 def _render_time_param(
     widget_id: str,
     widget: TimeWidget,
@@ -2695,11 +2707,13 @@ def render_table_param(
         _render_suffix(param.suffix)
         return
     units = _suffix_width(param.suffix)
+    least = px(_CELL_FIELD_MIN)
     if isinstance(param.widget, TimeWidget):
         units += _suffix_width(_time_unit(param.widget))
+        least = max(least, _time_field_width(param.widget, param.value))
     # A column is as wide as its cells at first: the field asks for some room beside the unit.
     room = imgui.get_content_region_avail().x - units
-    imgui.set_next_item_width(max(room, px(_CELL_FIELD_MIN)) if units else -1)
+    imgui.set_next_item_width(max(room, least) if units else -1)
     imgui.begin_disabled(param.access == Access.READ)
     _render_device_param(
         device, param, widget_id, on_change, deferred_enum=False, differs=differs

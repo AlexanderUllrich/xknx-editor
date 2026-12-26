@@ -361,7 +361,7 @@ def test_the_search_in_the_channels_shows_the_matching_rows(
 
 # --- The table of the channels -----------------------------------------------
 
-_SPEED, _PLACE, _LIMIT, _SERIAL, _AGE, _DELAY, _LOCK = range(1, 8)
+_SPEED, _PLACE, _LIMIT, _SERIAL, _AGE, _DELAY, _LOCK, _RUN_TIME = range(1, 9)
 
 
 @pytest.fixture
@@ -495,6 +495,7 @@ def test_the_channels_show_the_unit_after_a_value(
         "%": 3,
         "days": 3,
         "Minutes": 3,
+        "hh:mm:ss": 3,
     }
     for unit, parameter in (("%", _LIMIT), ("Minutes", _DELAY)):
         for n, (x, y) in enumerate(units[unit], 1):
@@ -503,6 +504,17 @@ def test_the_channels_show_the_unit_after_a_value(
             assert right - left >= 40
     window.enter(window.cell(lamps, 1, _DELAY), "7")
     assert window.values(lamp(1, _DELAY)) == ["7"]
+
+
+def test_a_time_in_the_channels_has_room_for_its_format(
+    window: ParameterWindow, lamps: int
+) -> None:
+    label = window.cell(lamps, 1, _RUN_TIME)
+    assert window.shown[label] == "00:05:00"
+    left, _, right, _ = window.rects[label]
+    # The longest time the product takes fits, so the column need not grow for it.
+    text = imgui.calc_text_size("100:00:00").x
+    assert right - left >= text + 2 * imgui.get_style().frame_padding.x
 
 
 # --- Several at once ---------------------------------------------------------

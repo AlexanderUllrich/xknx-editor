@@ -53,7 +53,8 @@ def application(
     """The product: two pages and ``lamps``, which are channels of their own. ``many``: a page
     with that many parameters more. ``more_of_lamps``: each has a limit (3) in percent, which
     needs a speed above 10 when it is above 20, a serial number (4) and an age (5) in days that
-    are read-only, a delay (6) in minutes and a lock (7), a read-only check box."""
+    are read-only, a delay (6) in minutes, a lock (7), a read-only check box, and a run time (8)
+    of up to 100 hours as hh:mm:ss."""
     lamp_def = f"{app}_MD-1"
     extra = (
         (3, "Limit", "N", "10", 'SuffixText="%"'),
@@ -61,6 +62,7 @@ def application(
         (5, "Age", "N", "8", 'Access="Read" SuffixText="days"'),
         (6, "Delay", "M", "4", ""),
         (7, "Lock", "C", "1", 'Access="Read"'),
+        (8, "Run Time", "H", "300", ""),
     )
     extra = extra if more_of_lamps else ()
     lamp_parameters = "".join(
@@ -128,6 +130,10 @@ def application(
 <ParameterType Id="{app}_PT-T" Name="T"><TypeText SizeInBit="160" /></ParameterType>
 <ParameterType Id="{app}_PT-M" Name="M">
 <TypeTime SizeInBit="8" Unit="Minutes" minInclusive="0" maxInclusive="100" />
+</ParameterType>
+<ParameterType Id="{app}_PT-H" Name="H">
+<TypeTime SizeInBit="24" Unit="Seconds" UIHint="Duration_hhmmss" minInclusive="0"
+  maxInclusive="360000" />
 </ParameterType>
 <ParameterType Id="{app}_PT-C" Name="C">
 <TypeNumber SizeInBit="1" Type="unsignedInt" minInclusive="0" maxInclusive="1"
