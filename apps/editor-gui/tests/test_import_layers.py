@@ -243,6 +243,11 @@ def test_editor_imports() -> None:
                 errors.append(
                     f"{importer} must receive launcher settings and the host link at startup instead of importing {module}"
                 )
+            if importer == "editor_gui.feedback" and _is_launcher(module):
+                errors.append(
+                    f"{path.relative_to(_ROOT)}:{line}: {module}: "
+                    "The app supplies the report context at startup."
+                )
             if not _is_ui(module):
                 continue
             if (importer, module) in _EXCEPTIONS:
