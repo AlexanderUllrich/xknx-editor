@@ -79,6 +79,8 @@ class FakeShiftProject:
     def devices(self):
         return self._devices
 
+    unloaded_devices = ()
+
     def set_device_individual_address(self, node_id, old, new):
         self.applied.append((node_id, old, new))
         return True
@@ -101,24 +103,24 @@ def test_shift_orders_descending_for_positive_offset():
 
 
 def test_shift_reports_out_of_range():
-    devs = [SimpleNamespace(node_id=1, name="d", individual_address="1.1.255")]
+    devs = [SimpleNamespace(node_id=1, display_name="d", individual_address="1.1.255")]
     proj = FakeShiftProject(devs)
     changed, errors = _plugin(proj).tools_shift_addresses([1], 1)
     assert changed == 0
-    assert errors == ["1.1.255 d (out of range)"]
+    assert errors == ["1.1.255  d (out of range)"]
     assert proj.applied == []
 
 
 def test_shift_aborts_on_collision_with_unselected_device():
     # Shifting 1.1.1 by +1 lands on 1.1.2, which another (unselected) device already occupies.
     devs = [
-        SimpleNamespace(node_id=1, name="a", individual_address="1.1.1"),
-        SimpleNamespace(node_id=2, name="b", individual_address="1.1.2"),
+        SimpleNamespace(node_id=1, display_name="a", individual_address="1.1.1"),
+        SimpleNamespace(node_id=2, display_name="b", individual_address="1.1.2"),
     ]
     proj = FakeShiftProject(devs)
     changed, errors = _plugin(proj).tools_shift_addresses([1], 1)
     assert changed == 0
-    assert errors == ["a, b: Address 1.1.2 is already in use."]
+    assert errors == ["1.1.1  a, 1.1.2  b: Address 1.1.2 is already in use."]
     assert proj.applied == []  # nothing written (all-or-nothing)
 
 

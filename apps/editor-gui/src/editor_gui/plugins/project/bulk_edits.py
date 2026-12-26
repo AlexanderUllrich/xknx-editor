@@ -45,7 +45,7 @@ from xknxeditor.proj.core.medium import MediumError
 from xknxeditor.proj.core.text_limits import MAX_NAME
 
 if TYPE_CHECKING:
-    from editor_gui.device import Device
+    from editor_gui.device import Device, UnloadedDevice
 
 LinkResult = tuple[int, list[str]]  # (changed count, error messages)
 
@@ -707,10 +707,7 @@ class BulkEdits:
             dev = by_id[nid]
             new = shifted_ia(dev.individual_address, offset)
             if new is None:
-                errors.append(
-                    f"{dev.individual_address} {dev.name or dev.node_id}".strip()
-                    + f" {S.TOOLS_SHIFT_INVALID}"
-                )
+                errors.append(f"{device_label(dev)} {S.TOOLS_SHIFT_INVALID}")
             elif new != dev.individual_address:
                 if reason := self._api.project.commissioning_conflict(
                     nid, activating=False
@@ -720,14 +717,19 @@ class BulkEdits:
 
         # Full final state: movers take their target, everyone else keeps their address. A shared
         # address string means a real clash (the string includes area.line, so lines never mix).
-        final: dict[str, list[Device]] = {}
+        final: dict[str, list[Device | UnloadedDevice]] = {}
         for d in devices:
             ia = targets.get(d.node_id, d.individual_address)
             if ia:
                 final.setdefault(ia, []).append(d)
+        # Devices without product data stay where they are: only a new address can meet theirs.
+        wanted = set(targets.values())
+        for unloaded in self._api.project.unloaded_devices:
+            if unloaded.individual_address in wanted:
+                final[unloaded.individual_address].append(unloaded)
         for ia, group in final.items():
             if len(group) > 1:
-                who = ", ".join(d.name or str(d.node_id) for d in group)
+                who = ", ".join(device_label(d) for d in group)
                 errors.append(f"{who}: {S.TOPOLOGY_ADDRESS_IN_USE.format(address=ia)}")
 
         if errors:
@@ -796,7 +798,7 @@ class BulkEdits:
         final: dict[int, list[str]] = {}
         for g in gas:
             raw = targets.get(g.id, g.raw)
-            final.setdefault(raw, []).append(g.name or str(g.id))
+            final.setdefault(raw, []).append(g.name or g.address)
         for raw, who in final.items():
             if len(who) > 1:
                 taken = S.TOPOLOGY_ADDRESS_IN_USE.format(address=format_ga(raw, style))

@@ -65,7 +65,7 @@ from xknxeditor.proj.core.addressing import GroupAddressStyle, format_ga
 from xknxeditor.proj.core.whole_file import write_whole_text
 
 if TYPE_CHECKING:
-    from editor_gui.device import ComObject, Device
+    from editor_gui.device import ComObject, Device, UnloadedDevice
     from editor_gui.plugins.project.ui.device_compare import DeviceComparePanel
     from xknxeditor.proj.core.service import DeviceInfo
 
@@ -320,6 +320,7 @@ class ToolsPanel:
             None
         ),
         get_loaded_key_ids: Callable[[], Collection[int]] = tuple,
+        get_unloaded_devices: Callable[[], Sequence[UnloadedDevice]] = tuple,
     ) -> None:
         """``compare`` is the "Compare Devices" tab, after "Replace Device";
         ``get_project_generation`` changes whenever another project is opened or the project
@@ -329,7 +330,8 @@ class ToolsPanel:
         level, ``get_copy_level``) and starts with ``load_copy_options`` of the kind of source,
         keeping them with ``save_copy_options`` once used. ``get_loaded_key_ids`` gives the
         devices (ids) that hold a KNX Secure key of the project, which Replace Device warns
-        of."""
+        of, ``get_unloaded_devices`` those without product data, whose addresses Shift Addresses
+        counts as in use."""
         self._copy_tab = ExtendedCopyTab(
             get_style=get_group_address_style,
             get_segments=get_segment_choices,
@@ -354,6 +356,7 @@ class ToolsPanel:
         self._on_navigate = on_navigate
         self._on_replace_device = on_replace_device
         self._get_loaded_key_ids = get_loaded_key_ids
+        self._get_unloaded_devices = get_unloaded_devices
         self._get_space_path = get_space_path
         self._get_device_gas = get_device_gas
         self._get_group_addresses = get_group_addresses
@@ -708,7 +711,10 @@ class ToolsPanel:
             for d in selected
             if (new := shifted_ia(d.individual_address, self._shift_offset)) is not None
         }
-        after = (valid.get(d.node_id, d.individual_address) for d in devices)
+        after = [valid.get(d.node_id, d.individual_address) for d in devices]
+        # Devices without product data are not moved: only a new address can meet theirs.
+        wanted = set(valid.values())
+        after += wanted & {d.individual_address for d in self._get_unloaded_devices()}
         self._render_shift_count(
             len(selected),
             len(valid),

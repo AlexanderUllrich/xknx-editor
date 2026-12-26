@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 from imgui_bundle import imgui
 
+from editor_gui.device import UnloadedDevice, device_label
 from editor_gui.plugins.project.messages import S as M
 from editor_gui.plugins.project.strings import S
 from editor_gui.plugins.project.ui import tools
@@ -172,11 +173,90 @@ def test_none_changes_when_an_address_is_in_use(tab: _Tab, filtered: bool) -> No
     assert tab.enabled
     assert tab.click() == 0
     # The click tells which ones they are.
-    assert tab.status().splitlines()[1:] == [f"{first}, {second}: {reason}"]
+    who = (
+        f"1.1.1  {first}, 1.1.2  {second}"
+        if tab._mode == "ia"
+        else f"{first}, {second}"
+    )
+    assert tab.status().splitlines()[1:] == [f"{who}: {reason}"]
     # Together they can move.
     tab.choose(first, second, third, offset=1)
     assert tab.tells(3) and reason not in tab.notes
     assert tab.click() == 3
+
+
+def test_the_reasons_name_what_has_no_name(tab: _Tab) -> None:
+    """A device by its product or application, a group address by its address, none by its internal number."""
+    project = tab._user.project
+    first, second, _third = _names(tab)
+    if tab._mode == "ia":
+        node = tab._user.id(second)
+        project.set_device_name(node, second, "")
+        device = project.find_device_by_node_id(node)
+        assert device is not None and device.display_name
+        who, taken = f"1.1.1  {first}, 1.1.2  {device.display_name}", "1.1.2"
+    else:
+        (ident,) = (ga.id for ga in project.group_addresses if ga.name == second)
+        project.rename_group_address(ident, "")
+        who, taken = f"{first}, 1/1/2", "1/1/2"
+    tab.choose(first, offset=1)
+    assert tab.click() == 0
+    reason = M.TOPOLOGY_ADDRESS_IN_USE.format(address=taken)
+    assert tab.status().splitlines()[1:] == [f"{who}: {reason}"]
+
+
+def _without_product_data(tab: _Tab, *names: str, address: str = "") -> None:
+    """Make the devices ones whose product data is missing, all on ``address`` if given."""
+    project: Any = tab._user.project
+    for name in names:
+        device = project.find_device_by_node_id(tab._user.id(name))
+        project.devices.remove(device)
+        project.unloaded_devices.append(
+            UnloadedDevice(
+                device.node_id,
+                device.name,
+                device.product_name,
+                address or device.individual_address,
+                None,
+            )
+        )
+
+
+@pytest.mark.parametrize("tab", ["ia"], indirect=True)
+def test_the_address_of_a_device_without_product_data_is_in_use(tab: _Tab) -> None:
+    _without_product_data(tab, "Beta")
+    tab.choose("Alpha", offset=1)
+    reason = M.TOPOLOGY_ADDRESS_IN_USE.format(address="1.1.2")
+    assert tab.tells(0) and reason in tab.notes
+    assert tab.click() == 0
+    assert tab.status().splitlines()[1:] == [f"1.1.1  Alpha, 1.1.2  Beta: {reason}"]
+    # A free one can be taken.
+    tab.choose("Alpha", offset=10)
+    assert tab.tells(1) and tab.click() == 1
+
+
+@pytest.mark.parametrize("tab", ["ia"], indirect=True)
+def test_devices_without_product_data_on_one_address_hold_up_no_other(
+    tab: _Tab,
+) -> None:
+    _without_product_data(tab, "Beta", "Gamma", address="1.1.2")
+    tab.choose("Alpha", offset=10)
+    assert tab.tells(1) and tab.click() == 1
+
+
+@pytest.mark.parametrize("tab", ["ia"], indirect=True)
+def test_a_device_out_of_range_is_named_as_in_the_list(tab: _Tab) -> None:
+    device = tab._user.project.find_device_by_node_id(tab._user.id("Alpha"))
+    assert device is not None
+    tab._user.project.set_device_name(device.node_id, "Alpha", "")
+    tab._panel._selected_nodes = {device.node_id}
+    tab._panel._shift_offset = -1
+    assert tab.click() == 0
+    device = tab._user.project.find_device_by_node_id(device.node_id)
+    assert device is not None
+    assert tab.status().splitlines()[1:] == [
+        f"{device_label(device)} {M.TOOLS_SHIFT_INVALID}"
+    ]
 
 
 def test_the_reasons_are_listed_up_to_a_number() -> None:
