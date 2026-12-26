@@ -5,7 +5,7 @@ from typing import Any
 
 from editor_gui.plugins.base import PanelDefinition, PluginAPI
 from editor_gui.plugins.monitor.records import LogPart, MonitorRecord
-from editor_gui.plugins.timeline.strings import S
+from editor_gui.plugins.timeline.messages import S
 from editor_gui.plugins.timeline.ui import GaInfo, TimelinePanel
 
 

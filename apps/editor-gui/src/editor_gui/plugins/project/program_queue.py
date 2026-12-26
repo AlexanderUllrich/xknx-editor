@@ -282,7 +282,7 @@ class QueueItem:
         )
 
     def conflict_message(self) -> str:
-        from editor_gui.plugins.connection.strings import S as connection_strings
+        from editor_gui.plugins.connection.messages import S as connection_strings
 
         return connection_strings.PROGRAMMING_CONFLICT.format(
             device=self.address or self.name or str(self.node_id)

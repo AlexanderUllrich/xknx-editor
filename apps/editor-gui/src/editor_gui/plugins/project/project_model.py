@@ -145,8 +145,8 @@ class ProjectModelSnapshot:
     def _evaluate_copy[T](
         self, cancel: Event, evaluate: Callable[[ProjectService], T]
     ) -> tuple[T, ExportCacheRows]:
+        from editor_gui.plugins.backups.messages import S as BACKUP_S
         from editor_gui.plugins.backups.store import BackupError, snapshot, still_at
-        from editor_gui.plugins.backups.strings import S as BACKUP_S
         from editor_gui.plugins.base import Logger
         from editor_gui.plugins.logger.service import LogService
         from editor_gui.plugins.project.service import ProjectService

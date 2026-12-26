@@ -20,7 +20,8 @@ from sqlalchemy.exc import OperationalError
 from editor_gui import main
 from editor_gui.app import background
 from editor_gui.plugins.project.tests._clicks import Clicks
-from editor_gui.plugins.recover.strings import S
+from editor_gui.plugins.recover.messages import S
+from editor_gui.plugins.recover.strings import S as UI
 from editor_gui.strings import S as APP_S
 from editor_gui.tests.test_short_tasks import _Tasks
 
@@ -111,11 +112,11 @@ def test_the_window_goes_on_while_devices_are_added(
 ) -> None:
     gate = _hold(app, monkeypatch, "add_device")
     before = app.steps()
-    app.window.click(S.BTN_ADD_MERGE)
+    app.window.click(UI.BTN_ADD_MERGE)
     app.window.wait(gate.reached.is_set)
     app.window.frame(3)
     # Only the progress dialog can be used, and the scan's Stop is not offered.
-    assert _dialog_open() and S.BTN_STOP not in app.window._places
+    assert _dialog_open() and UI.BTN_STOP not in app.window._places
     assert app.tasks._progress_text == S.ADDING_DEVICES
     assert not app.service.entries[0].applied
     gate.open.set()
@@ -136,7 +137,7 @@ def test_the_window_goes_on_while_a_project_is_created(
     app: _App, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     gate = _hold(app, monkeypatch, "new")
-    app.window.answer(S.BTN_ADD_NEW, app.window.folder / "House")
+    app.window.answer(UI.BTN_ADD_NEW, app.window.folder / "House")
     app.window.wait(gate.reached.is_set)
     app.window.frame(3)
     assert _dialog_open() and app.tasks._progress_text == S.CREATING_PROJECT
@@ -155,7 +156,7 @@ def test_the_window_goes_on_while_a_snapshot_is_imported(
     app.service.entries = []
     gate = _Gate(app.service._identify_catalog)
     monkeypatch.setattr(app.service, "_identify_catalog", gate)
-    app.window.answer(S.BTN_IMPORT_SNAPSHOT, [str(path)])
+    app.window.answer(UI.BTN_IMPORT_SNAPSHOT, [str(path)])
     app.window.wait(gate.reached.is_set)
     app.window.frame(3)
     assert _dialog_open() and app.service.entries == []
@@ -169,7 +170,7 @@ def test_the_window_goes_on_while_a_snapshot_is_imported(
 def test_a_file_that_is_no_snapshot_is_told(app: _App) -> None:
     path = app.window.folder / "site.json"
     path.write_text("{", encoding="utf-8")
-    app.window.answer(S.BTN_IMPORT_SNAPSHOT, [str(path)])
+    app.window.answer(UI.BTN_IMPORT_SNAPSHOT, [str(path)])
     app.finish()
     assert path.name in app.service.apply_error
     assert app.service.apply_error in app.window.texts
@@ -195,7 +196,7 @@ def test_a_project_that_cannot_be_created_is_told_in_the_window(
 
     monkeypatch.setattr("xknxeditor.proj.core.service.seed_new_project", full)
     app.service.apply_status = "of an earlier add"
-    app.window.answer(S.BTN_ADD_NEW, app.window.folder / "House")
+    app.window.answer(UI.BTN_ADD_NEW, app.window.folder / "House")
     app.finish()
     assert on and on[0] is not threading.main_thread()
     assert S.NEW_FAILED % {"error": error} in app.window.texts
@@ -207,13 +208,13 @@ def test_a_project_that_cannot_be_created_is_told_in_the_window(
 def test_nothing_can_be_clicked_until_it_is_over(app: _App) -> None:
     waiting: list[Callable[[], None]] = []
     app.service._api.run_short = lambda _text, work: waiting.append(work)
-    app.window.click(S.BTN_ADD_MERGE)
+    app.window.click(UI.BTN_ADD_MERGE)
     # The toast shows, the work has not begun.
-    for control in (S.BTN_ADD_MERGE, S.BTN_ADD_NEW, S.BTN_IMPORT_SNAPSHOT, "##sel0"):
+    for control in (UI.BTN_ADD_MERGE, UI.BTN_ADD_NEW, UI.BTN_IMPORT_SNAPSHOT, "##sel0"):
         app.window.click(control)
     assert len(waiting) == 1 and app.window.asked == []
     assert app.window.entry("1.1.3").selected
-    assert S.BTN_STOP not in app.window._places
+    assert UI.BTN_STOP not in app.window._places
     waiting[0]()
     app.window.frame()
     assert app.window.in_project() == ["1.1.3", "1.1.4"]
@@ -228,7 +229,7 @@ def test_the_project_is_held_until_its_views_are_read(
     """Else what is read off the bus meanwhile would be written in the middle of it, and the next
     frame would read the views on the thread that draws."""
     gate = _hold(app, monkeypatch, "prepare_views")
-    app.window.click(S.BTN_ADD_MERGE)
+    app.window.click(UI.BTN_ADD_MERGE)
     app.window.wait(gate.reached.is_set)
     assert app.project.loading and app.service.entries[1].applied
     gate.open.set()
@@ -251,7 +252,7 @@ def test_a_file_chosen_meanwhile_waits_for_the_devices(
     app: _App, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     gate = _hold(app, monkeypatch, "add_device")
-    app.window.click(S.BTN_ADD_MERGE)
+    app.window.click(UI.BTN_ADD_MERGE)
     app.window.wait(gate.reached.is_set)
     _choose(app, "_save_dialog", app.window.folder / "House")
     app.window.frame(3)
@@ -307,7 +308,7 @@ def test_an_unexpected_error_is_told_and_the_window_can_be_used_again(
         raise RuntimeError("broken")
 
     monkeypatch.setattr(app.project, "new", broken)
-    app.window.answer(S.BTN_ADD_NEW, app.window.folder / "House")
+    app.window.answer(UI.BTN_ADD_NEW, app.window.folder / "House")
     app.finish()
     assert not app.service.busy
     (record,) = [r for r in app.tasks.log.get_records() if r.level == "error"]
@@ -315,7 +316,7 @@ def test_an_unexpected_error_is_told_and_the_window_can_be_used_again(
 
 
 def test_the_overwrite_question_leads_to_the_same_work(app: _App) -> None:
-    app.window.answer(S.BTN_ADD_NEW, app.window.folder / "B.xknx")
+    app.window.answer(UI.BTN_ADD_NEW, app.window.folder / "B.xknx")
     app.window.click(APP_S.BTN_OVERWRITE)
     app.finish()
     assert app.project.path == app.window.folder / "B.xknx"

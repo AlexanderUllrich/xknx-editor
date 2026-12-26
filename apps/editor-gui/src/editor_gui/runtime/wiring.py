@@ -5,8 +5,8 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any, cast
 
 from editor_gui.plugins.base import Logger, PluginAPI
+from editor_gui.plugins.home_assistant.messages import S as ha_strings
 from editor_gui.plugins.home_assistant.service import HomeAssistantService
-from editor_gui.plugins.home_assistant.strings import S as ha_strings
 from editor_gui.plugins.home_assistant.telegrams import link_info, telegram_frame
 from editor_gui.plugins.monitor import frames
 from editor_gui.plugins.monitor.persistence import ProjectLog
