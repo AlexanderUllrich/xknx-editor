@@ -666,7 +666,8 @@ class ConfigurePanel:
         self._on_ip_settings_change = on_ip_settings_change
         self._ip_buffers: dict[str, str] = {}
         self._ip_device: int | None = None
-        self._ip_error: tuple[str, str] | None = None
+        # The field, the message, and the text that was refused.
+        self._ip_error: tuple[str, str, str] | None = None
         self._use_serial_number_default = use_serial_number_default
         self._find_serial_owner = find_serial_owner
         self._is_coupler = is_coupler
@@ -2280,16 +2281,17 @@ class ConfigurePanel:
             self._ip_error = None
         if left and buffer != value:
             if field != "assigned":
-                self._ip_edit(device, field, buffer)
+                self._ip_edit(device, field, buffer, buffer)
             elif buffer.strip() or value:
-                self._ip_edit(device, field, buffer.strip() or NO_ADDRESS)
+                self._ip_edit(device, field, buffer.strip() or NO_ADDRESS, buffer)
         rejected = self._ip_error is not None and self._ip_error[0] == field
         if not imgui.is_item_active() and buffer != value and not rejected:
             self._ip_buffers[field] = value
         if rejected and self._ip_error is not None:
             imgui.push_style_color(imgui.Col_.text, status_color("error"))
-            # Its text is still in the field, so it is told as long as it is shown.
-            imgui.text_wrapped(refused(self._ip_error[1]))
+            _, message, text = self._ip_error
+            # Told on as long as the refused text is in the field, not once it is corrected.
+            imgui.text_wrapped(refused(message) if buffer == text else message)
             imgui.pop_style_color()
 
     def _ip_read_only(self, label: str, value: str) -> None:
@@ -2301,13 +2303,13 @@ class ConfigurePanel:
         imgui.input_text(f"##ip_{label}", value, imgui.InputTextFlags_.read_only)
         imgui.end_disabled()
 
-    def _ip_edit(self, device: Device, field: str, value: str) -> None:
-        """Store one change of the IP settings; a rejected address keeps its field's text."""
+    def _ip_edit(self, device: Device, field: str, value: str, text: str = "") -> None:
+        """Store one change of the IP settings; a rejected address keeps its field's ``text``."""
         if self._on_ip_settings_change is None:
             return
         keyword = "ip_address" if field == "assigned" else field
         error = self._on_ip_settings_change(device.node_id, **{keyword: value})
-        self._ip_error = (field, error) if error else None
+        self._ip_error = (field, error, text) if error else None
 
     def _render_additional_addresses(self, device: Device) -> None:
         """The device's additional individual addresses (the tunnelling addresses of an IP
