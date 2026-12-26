@@ -76,6 +76,12 @@ _PARAMETERS = {
         "5",
         "",
     ),
+    # The page shows it as text, not in a field.
+    "Runtime": (
+        '<TypeTime SizeInBit="16" Unit="Minutes" minInclusive="0" maxInclusive="600" />',
+        "7",
+        'SuffixText="min" Access="Read"',
+    ),
 }
 _REF = {
     name: f"{_APP}_P-{number}_R-{number}" for number, name in enumerate(_PARAMETERS, 1)
@@ -97,7 +103,7 @@ def _application_xml(number: int, version: int, _replaces: str) -> str:
         )
         refs += f'<ParameterRef Id="{app}_P-{n}_R-{n}" RefId="{app}_P-{n}" />'
     shown = "".join(
-        f'<ParameterRefRef RefId="{app}_P-{n}_R-{n}" />' for n in (1, 2, 3, 4, 5, 7)
+        f'<ParameterRefRef RefId="{app}_P-{n}_R-{n}" />' for n in (1, 2, 3, 4, 5, 7, 8)
     )
     return products._manufacturer(  # pyright: ignore[reportPrivateUsage]
         f"""<ApplicationPrograms><ApplicationProgram Id="{app}" ApplicationNumber="{number}"
@@ -201,6 +207,10 @@ def test_the_unit_of_a_time_is_in_the_language(
     request.addfinalizer(lambda: strings.set_locale("en"))
     strings.set_locale("de")
     assert bench.rows()["Delay"].a == "5 Minuten"
+
+
+def test_a_time_shown_as_text_has_only_its_own_suffix(bench: _Bench) -> None:
+    assert bench.rows()["Runtime"].a == "7 min"
 
 
 def test_options_with_the_same_text_are_told_apart(bench: _Bench) -> None:
