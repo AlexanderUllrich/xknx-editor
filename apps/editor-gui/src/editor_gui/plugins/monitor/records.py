@@ -166,6 +166,16 @@ class Replaced(NamedTuple):
     kept: bool = False
 
 
+class LogPart(NamedTuple):
+    """What :meth:`TelegramLog.read_on` read of a log."""
+
+    records: list[MonitorRecord]
+    # The records follow the last one read; else they are the whole log, to be read anew.
+    continued: bool
+    # The number of the oldest record the log still has (of its next one while it is empty).
+    first: int
+
+
 class TelegramLog:
     """The records of one monitor, appended from bus threads and read by the UI."""
 
@@ -253,12 +263,14 @@ class TelegramLog:
         self,
         records: Iterable[MonitorRecord],
         keep: Literal["nothing", "unsaved", "all"] = "nothing",
+        going_on: Iterable[MonitorRecord] = (),
     ) -> Replaced:
         """Replace the content (e.g. with a loaded recording), numbering it from 1. Returns what
         it held until then. ``keep`` lets that stay after ``records``: "all" of it, or, when it
         has telegrams that are in no file yet ("unsaved"), what was recorded since the log was
         last loaded or written to a project's file. What it has in common with ``records`` is
-        there once."""
+        there once. ``going_on`` follows ``records`` when nothing stays: what stays has its own
+        start entry."""
         with self._lock:
             previous, unsaved = self._records, self._unsaved
             new = [r for r in previous if r.number >= self._first_new]
@@ -272,6 +284,8 @@ class TelegramLog:
                 records = [r for r in records if (r.kind, r.ticks, r.raw) not in held]
                 # Copies: a view finds its selection in the records it shows by their numbers.
                 records += map(copy, kept)
+            else:
+                records = [*records, *going_on]
             self._records = []
             self._next_number = 1
             for record in records:
@@ -303,3 +317,16 @@ class TelegramLog:
             if generation != self._generation:
                 return None
             return self._records[seen:]
+
+    def read_on(self, last: MonitorRecord | None) -> LogPart:
+        """The records after ``last``, the last one read before, also when older ones were
+        trimmed meanwhile; all of them for None and when ``last`` is not in the log any more
+        (cleared, replaced, or trimmed itself)."""
+        with self._lock:
+            records = self._records
+            first = records[0].number if records else self._next_number
+            if last is not None:
+                index = last.number - first
+                if 0 <= index < len(records) and records[index] is last:
+                    return LogPart(records[index + 1 :], True, first)
+            return LogPart(list(records), False, first)
