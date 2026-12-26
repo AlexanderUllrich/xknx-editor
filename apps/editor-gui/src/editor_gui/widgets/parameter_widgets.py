@@ -4,6 +4,7 @@ import math
 from collections.abc import Callable, Generator
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, replace
+from functools import lru_cache
 
 from imgui_bundle import imgui
 from imgui_bundle.imgui import internal
@@ -811,22 +812,63 @@ def _time_unit(widget: TimeWidget) -> str:
     return S.time_unit(widget.unit.value) if pattern is None else pattern
 
 
+@lru_cache(maxsize=1024)
 def _time_format(widget: TimeWidget) -> str | None:
-    """The format a time is typed in; ``None`` for a number of its unit."""
+    """The format a time is typed in; ``None`` for a number of its unit. Kept, as each field asks
+    for it several times in every frame."""
     known = unit_ms(widget.unit.value) is not None
     return time_pattern(_hint(widget)) if known else None
 
 
-def _time_field_width(widget: TimeWidget, value: str) -> float:
-    """The width in which a field shows ``value`` and the longest time of its range in the format
-    of its hint; 0 for a number of its unit."""
-    if _time_format(widget) is None:
-        return 0.0
-    counts = (value, str(widget.min), str(widget.max))
-    texts = (format_time(n, widget.unit.value, _hint(widget)) for n in counts)
-    width = max(imgui.calc_text_size(text).x for text in texts)
+# The fields that show a number, a time included.
+_CountWidget = (
+    NumberWidget
+    | ProgressBarWidget
+    | FloatWidget
+    | NumberSliderWidget
+    | FloatSliderWidget
+    | TimeWidget
+)
+
+
+def _count_field_width(widget: _CountWidget, value: str) -> float:
+    """The width in which a field shows ``value`` and the longest number or time of its range,
+    beside its spin arrows."""
+    text = _longest_count_width(
+        widget, value, regional_format().decimal, *_font_measured()
+    )
+    padding = imgui.get_style().frame_padding.x
+    left = right = padding
+    counted = isinstance(widget, NumberWidget | ProgressBarWidget) or (
+        isinstance(widget, TimeWidget) and _time_format(widget) is None
+    )
+    if counted and not _narrow_page[0]:  # see _render_int_param
+        left = px(_NUMBER_INSET)
+        right = max(left, _spin_width())
     # A pixel for the cursor behind the text.
-    return width + 2 * imgui.get_style().frame_padding.x + px(1)
+    return left + text + px(1) + right
+
+
+def _font_measured() -> tuple[str, float]:
+    """What the width of a text depends on besides the text: the font and its size."""
+    return imgui.get_font().get_debug_name(), text_layout.font_size()
+
+
+@lru_cache(maxsize=4096)
+def _longest_count_width(
+    widget: _CountWidget, value: str, decimal: str, _font: str, _size: float
+) -> float:
+    """The width of the longest text a field of ``widget`` shows. Kept, as a table asks for it
+    for each of its cells in every frame."""
+    counts = (value, str(widget.min), str(widget.max))
+    match widget:
+        case TimeWidget():
+            texts = [format_time(n, widget.unit.value, _hint(widget)) for n in counts]
+        case FloatWidget() | FloatSliderWidget():
+            texts = [format_float(n, decimal=decimal) for n in counts]
+        case _:
+            texts = list(counts)
+    return max(imgui.calc_text_size(text).x for text in texts)
 
 
 def _render_time_param(
@@ -2690,6 +2732,16 @@ def _render_grid_param(
     return None
 
 
+def _unit_width(unit: str | None) -> float:
+    """:func:`_suffix_width` of a unit in a table, kept as :func:`_longest_count_width` is."""
+    return _kept_unit_width(unit, px(1), *_font_measured()) if unit else 0.0
+
+
+@lru_cache(maxsize=1024)
+def _kept_unit_width(unit: str, _scale: float, _font: str, _size: float) -> float:
+    return _suffix_width(unit)
+
+
 def render_table_param(
     device: Device,
     param: UiParameter,
@@ -2706,14 +2758,19 @@ def render_table_param(
         imgui.text(" ".join(value_display(param, param.value).splitlines()))
         _render_suffix(param.suffix)
         return
-    units = _suffix_width(param.suffix)
-    least = px(_CELL_FIELD_MIN)
-    if isinstance(param.widget, TimeWidget):
-        units += _suffix_width(_time_unit(param.widget))
-        least = max(least, _time_field_width(param.widget, param.value))
-    # A column is as wide as its cells at first: the field asks for some room beside the unit.
-    room = imgui.get_content_region_avail().x - units
-    imgui.set_next_item_width(max(room, least) if units else -1)
+    widget = param.widget
+    units = _unit_width(param.suffix)
+    if isinstance(widget, TimeWidget):
+        units += _unit_width(_time_unit(widget))
+    width = -1.0
+    if units:
+        # A column is as wide as its cells at first: the field asks for the room its text needs
+        # beside the unit.
+        least = px(_CELL_FIELD_MIN)
+        if isinstance(widget, _CountWidget):
+            least = max(least, _count_field_width(widget, param.value))
+        width = max(imgui.get_content_region_avail().x - units, least)
+    imgui.set_next_item_width(width)
     imgui.begin_disabled(param.access == Access.READ)
     _render_device_param(
         device, param, widget_id, on_change, deferred_enum=False, differs=differs

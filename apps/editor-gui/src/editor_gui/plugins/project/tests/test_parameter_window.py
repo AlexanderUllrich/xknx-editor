@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 from imgui_bundle import imgui
@@ -515,6 +516,58 @@ def test_a_time_in_the_channels_has_room_for_its_format(
     # The longest time the product takes fits, so the column need not grow for it.
     text = imgui.calc_text_size("100:00:00").x
     assert right - left >= text + 2 * imgui.get_style().frame_padding.x
+
+
+@pytest.mark.parametrize("scale", [1.0, 1.5, 2.0])
+@pytest.mark.parametrize("parameter", [_LIMIT, _DELAY])
+def test_a_number_with_a_unit_is_not_cut_off_in_the_channels(
+    window: ParameterWindow, parameter: int, scale: float
+) -> None:
+    imgui.get_style().font_scale_main = scale
+    node = window.add("A", application(more_of_lamps=True, highest=99999))
+    window.select(node)
+    window.open_channels()
+    window.enter(window.cell(node, 1, _SPEED), "20")
+    label = window.cell(node, 1, parameter)
+    window.enter(label, "12345")
+    assert window.shown[label] == "12345"
+    left, top, right, bottom = window.rects[label]
+    # The spin arrows cover the right end of the field.
+    room = right - left - (bottom - top) * 0.6
+    assert room >= imgui.calc_text_size("99999").x
+
+
+def test_the_channels_measure_a_width_again_only_after_a_change(
+    window: ParameterWindow, lamps: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    measured: list[str] = []
+    format_time = parameter_widgets.format_time
+    line_width = parameter_widgets.text_layout.text_width
+
+    def noting(real: Callable[..., Any]) -> Callable[..., Any]:
+        def measure(text: str, *args: Any) -> Any:
+            measured.append(text)
+            return real(text, *args)
+
+        return measure
+
+    window.frames(2)
+    label = window.cell(lamps, 1, _RUN_TIME)
+    monkeypatch.setattr(parameter_widgets.text_layout, "text_width", noting(line_width))
+    monkeypatch.setattr(parameter_widgets, "format_time", noting(format_time))
+    window.frames(2)
+    # Only the field itself still asks for its text, once per row and frame.
+    assert measured == ["300"] * 6
+    window.enter(label, "00:06:00")
+    assert "360000" in measured  # the longest time, with the new value
+    measured.clear()
+    imgui.get_style().font_scale_main = 1.5
+    window.frames(3)
+    assert "360000" in measured
+    assert "hh:mm:ss" in measured
+    measured.clear()
+    window.frames()
+    assert sorted(measured) == ["300", "300", "360"]
 
 
 # --- Several at once ---------------------------------------------------------

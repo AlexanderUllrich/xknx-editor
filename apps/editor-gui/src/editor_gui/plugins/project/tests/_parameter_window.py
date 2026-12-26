@@ -48,13 +48,18 @@ TITLE, NOTE = ref(4), ref(5)
 
 
 def application(
-    app: str = APP, *, lamps: int = 3, many: int = 0, more_of_lamps: bool = False
+    app: str = APP,
+    *,
+    lamps: int = 3,
+    many: int = 0,
+    more_of_lamps: bool = False,
+    highest: int = 100,
 ) -> ApplicationProgram:
     """The product: two pages and ``lamps``, which are channels of their own. ``many``: a page
     with that many parameters more. ``more_of_lamps``: each has a limit (3) in percent, which
     needs a speed above 10 when it is above 20, a serial number (4) and an age (5) in days that
     are read-only, a delay (6) in minutes, a lock (7), a read-only check box, and a run time (8)
-    of up to 100 hours as hh:mm:ss."""
+    of up to 100 hours as hh:mm:ss. ``highest``: the highest number, also of minutes."""
     lamp_def = f"{app}_MD-1"
     extra = (
         (3, "Limit", "N", "10", 'SuffixText="%"'),
@@ -125,11 +130,11 @@ def application(
 <Static>
 <ParameterTypes>
 <ParameterType Id="{app}_PT-N" Name="N">
-<TypeNumber SizeInBit="8" Type="unsignedInt" minInclusive="0" maxInclusive="100" />
+<TypeNumber SizeInBit="32" Type="unsignedInt" minInclusive="0" maxInclusive="{highest}" />
 </ParameterType>
 <ParameterType Id="{app}_PT-T" Name="T"><TypeText SizeInBit="160" /></ParameterType>
 <ParameterType Id="{app}_PT-M" Name="M">
-<TypeTime SizeInBit="8" Unit="Minutes" minInclusive="0" maxInclusive="100" />
+<TypeTime SizeInBit="32" Unit="Minutes" minInclusive="0" maxInclusive="{highest}" />
 </ParameterType>
 <ParameterType Id="{app}_PT-H" Name="H">
 <TypeTime SizeInBit="24" Unit="Seconds" UIHint="Duration_hhmmss" minInclusive="0"
