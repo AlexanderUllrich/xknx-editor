@@ -105,7 +105,7 @@ def test_shift_reports_out_of_range():
     proj = FakeShiftProject(devs)
     changed, errors = _plugin(proj).tools_shift_addresses([1], 1)
     assert changed == 0
-    assert len(errors) == 1
+    assert errors == ["1.1.255 d (out of range)"]
     assert proj.applied == []
 
 
@@ -118,7 +118,7 @@ def test_shift_aborts_on_collision_with_unselected_device():
     proj = FakeShiftProject(devs)
     changed, errors = _plugin(proj).tools_shift_addresses([1], 1)
     assert changed == 0
-    assert any("collide" in e for e in errors)
+    assert errors == ["a, b: Address 1.1.2 is already in use."]
     assert proj.applied == []  # nothing written (all-or-nothing)
 
 
@@ -163,7 +163,7 @@ def test_shift_ga_reports_out_of_range():
     proj = FakeShiftGaProject(gas)
     changed, errors = _plugin(proj).tools_shift_group_addresses([1], 1)
     assert changed == 0
-    assert len(errors) == 1
+    assert errors == ["31/7/255 g1 (out of range)"]
     assert proj.applied == []
 
 
@@ -173,7 +173,7 @@ def test_shift_ga_aborts_on_collision_with_unselected():
     proj = FakeShiftGaProject(gas)
     changed, errors = _plugin(proj).tools_shift_group_addresses([1], 1)
     assert changed == 0
-    assert any("collide" in e for e in errors)
+    assert errors == ["g1, g2: Address 1/0/2 is already in use."]
     assert proj.applied == []
 
 

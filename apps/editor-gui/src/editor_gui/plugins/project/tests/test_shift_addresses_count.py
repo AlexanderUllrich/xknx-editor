@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 from imgui_bundle import imgui
 
+from editor_gui.plugins.project.messages import S as M
 from editor_gui.plugins.project.strings import S
 from editor_gui.plugins.project.ui import tools
 
@@ -97,6 +98,10 @@ class _Tab:
             return {d.node_id: d.individual_address for d in project.devices}
         return {ga.id: ga.address for ga in project.group_addresses}
 
+    def status(self) -> str:
+        """What the panel says about the last click."""
+        return self._panel._status
+
     def click(self) -> int:
         """How many addresses the click changed."""
         before = self.addresses()
@@ -149,10 +154,41 @@ def test_none_changes_when_one_would_leave_the_range(tab: _Tab, filtered: bool) 
     offset = -1 if tab._mode == "ia" else -(1 << 11) - (1 << 8) - 1
     tab.choose(first, second, offset=offset, filtered=second if filtered else "")
     assert tab.tells(0) and tab.hides() == []
-    assert S.TOOLS_SHIFT_INVALID in tab.notes
+    assert M.TOOLS_SHIFT_INVALID in tab.notes
     # The click tells which one it is.
     assert tab.enabled
     assert tab.click() == 0
+
+
+@pytest.mark.parametrize("filtered", [False, True])
+def test_none_changes_when_an_address_is_in_use(tab: _Tab, filtered: bool) -> None:
+    first, second, third = _names(tab)
+    # The first one would get the address of the second, which stays.
+    tab.choose(first, offset=1, filtered=second if filtered else "")
+    taken = "1.1.2" if tab._mode == "ia" else "1/1/2"
+    reason = M.TOPOLOGY_ADDRESS_IN_USE.format(address=taken)
+    assert tab.tells(0) and tab.hides() == []
+    assert reason in tab.notes
+    assert tab.enabled
+    assert tab.click() == 0
+    # The click tells which ones they are.
+    assert tab.status().splitlines()[1:] == [f"{first}, {second}: {reason}"]
+    # Together they can move.
+    tab.choose(first, second, third, offset=1)
+    assert tab.tells(3) and reason not in tab.notes
+    assert tab.click() == 3
+
+
+def test_the_reasons_are_listed_up_to_a_number() -> None:
+    summary = tools.ToolsPanel._summary
+    assert summary("Done", []) == "Done"
+    assert summary("Done", ["a", "b"]) == "Done  2 errors\na\nb"
+    reasons = [str(number) for number in range(7)]
+    assert summary("Done", reasons).splitlines() == [
+        "Done  7 errors",
+        *reasons[:5],
+        "+ 2 more",
+    ]
 
 
 def test_nothing_changes_without_a_choice_or_an_offset(tab: _Tab) -> None:
