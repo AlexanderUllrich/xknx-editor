@@ -922,6 +922,9 @@ def _main() -> None:
         enable_web_mode(runner_params, options)
     else:
         draw_while_minimized(runner_params)
+    feedback.context = feedback.ReportContext(
+        browser=web.active_hub is not None, home_assistant=host.home_assistant()
+    )
     if mac_open.supported(web=options is not None):
         mac_open.install(app.open_files)
 
