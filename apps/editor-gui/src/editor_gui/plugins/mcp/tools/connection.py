@@ -267,7 +267,7 @@ def wait_for_operation(
                 and not future.cancelled()
                 and future.exception() is None
             ):
-                from editor_gui.plugins.project.strings import S
+                from editor_gui.plugins.project.messages import S
 
                 raise ToolError(S.DOWNLOAD_RECORDING_PENDING)
             # Read first: canceling the operation takes its question back.
@@ -279,8 +279,8 @@ def wait_for_operation(
         if (ended := ctx.run_on_ui(cancel_if_running)) is not None:
             return ended
         if unwind:
+            from editor_gui.plugins.project.messages import S
             from editor_gui.plugins.project.program_queue import OperationState
-            from editor_gui.plugins.project.strings import S
 
             try:
                 last = item.ended.result(timeout=unwind)
@@ -325,8 +325,8 @@ def _open_question(item: QueueItem) -> str | None:
 
 def finished(ended: QueueItem) -> QueueItem:
     """``ended`` when it finished; ToolError with its message when it was canceled or failed."""
+    from editor_gui.plugins.project.messages import S
     from editor_gui.plugins.project.program_queue import OperationState
-    from editor_gui.plugins.project.strings import S
 
     if ended.state is OperationState.FINISHED:
         return ended
@@ -689,7 +689,7 @@ def register(mcp: FastMCP, ctx: McpContext) -> None:
         target: DownloadTarget, action: Callable[[], T], *, completed: bool = False
     ) -> T:
         """Check the target and start or record the operation in the same project lock."""
-        from editor_gui.plugins.project.strings import S
+        from editor_gui.plugins.project.messages import S
 
         def guarded() -> T:
             if not target.matches(ctx.api.project):
@@ -731,8 +731,8 @@ def register(mcp: FastMCP, ctx: McpContext) -> None:
         queue = ctx.api.queue_program
         if queue is None:
             return None
+        from editor_gui.plugins.project.messages import S
         from editor_gui.plugins.project.program_queue import ORIGIN_MCP
-        from editor_gui.plugins.project.strings import S
 
         node_id = target.node_id
 
@@ -911,8 +911,9 @@ def register(mcp: FastMCP, ctx: McpContext) -> None:
         ``multicast_group`` strings keep their previous value; non-empty strings replace them.
         ``connection_type`` sets the transport: "tunneling" (UDP), "tunneling_tcp" (TCP, for a
         KNXnet/IP Tunnelling v2 interface) or "routing"; empty falls back to ``routing`` (True =
-        routing, False = UDP tunnelling). Disconnect before changing an active connection's
-        target."""
+        routing, False = UDP tunnelling). While the project's Bus Connection is in use, a
+        tunnelling type without ``controller_ip`` is for that connection only. Disconnect before
+        changing an active connection's target."""
         from editor_gui.plugins.connection.controller import parse_connection_type
 
         parsed = parse_connection_type(connection_type) if connection_type else None

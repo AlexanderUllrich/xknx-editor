@@ -125,8 +125,6 @@ from editor_gui.app.settings_pages import (
 )
 from editor_gui.app.settings_pages import SettingsPagesMixin
 from editor_gui.app.settings_pages import _language_items as _language_items  # pyright: ignore[reportPrivateUsage]
-from editor_gui.app.settings_values import _MCP_DISCOVERY as _MCP_DISCOVERY  # pyright: ignore[reportPrivateUsage]
-from editor_gui.app.settings_values import _MCP_TOOLS_SETTINGS as _MCP_TOOLS_SETTINGS  # pyright: ignore[reportPrivateUsage]
 from editor_gui.app.updates import _REPO_URL as _REPO_URL  # pyright: ignore[reportPrivateUsage]
 from editor_gui.app.updates import COMPACT_MARKDOWN as COMPACT_MARKDOWN
 from editor_gui.app.updates import UpdatesMixin
@@ -251,7 +249,6 @@ from editor_gui.plugins.home_assistant.plugin import (
 )
 from editor_gui.plugins.keyring import KeyringPlugin as KeyringPlugin
 from editor_gui.plugins.logger import LoggerPlugin as LoggerPlugin
-from editor_gui.plugins.mcp import McpServerPlugin as McpServerPlugin
 from editor_gui.plugins.monitor import MonitorPlugin as MonitorPlugin
 from editor_gui.plugins.monitor import persistence as persistence
 from editor_gui.plugins.project import ProjectPlugin as ProjectPlugin
@@ -920,6 +917,9 @@ def _main() -> None:
     options = web_options(sys.argv)
     if options is not None:
         enable_web_mode(runner_params, options)
+    feedback.context = feedback.ReportContext(
+        browser=web.active_hub is not None, home_assistant=host.home_assistant()
+    )
     if mac_open.supported(web=options is not None):
         mac_open.install(app.open_files)
 

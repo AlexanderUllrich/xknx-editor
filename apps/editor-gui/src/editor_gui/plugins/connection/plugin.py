@@ -26,7 +26,6 @@ from editor_gui.plugins.connection.controller import (
     connection_label,
     gateway_label,
     gateway_services,
-    join_endpoint,
     usb_target_label,
 )
 from editor_gui.plugins.connection.controller import (
@@ -35,7 +34,10 @@ from editor_gui.plugins.connection.controller import (
 from editor_gui.plugins.connection.controller import (
     parse_connection_type as parse_connection_type,
 )
-from editor_gui.plugins.connection.controller import (
+from editor_gui.plugins.connection.discovery import (
+    join_endpoint,
+)
+from editor_gui.plugins.connection.discovery import (
     split_endpoint as split_endpoint,
 )
 from editor_gui.plugins.connection.ip_server import (
@@ -346,7 +348,10 @@ class ConnectionPlugin:
             imgui.pop_style_color()
         imgui.text_wrapped(S.SELECT_CONNECTION_INSTEAD)
         imgui.separator()
-        connecting = self.session.state == ConnectionState.CONNECTING
+        connecting = self.session.state in (
+            ConnectionState.CONNECTING,
+            ConnectionState.DISCONNECTING,
+        )
         imgui.begin_disabled(connecting)
         imgui.text_disabled(S.SECTION_DISCOVERED)
         if self.session.scan_running or connecting:
@@ -1577,7 +1582,7 @@ class ConnectionPlugin:
             transports.append((ConnectionType.TUNNELING, S.CONN_TYPE_TUNNELING))
         if gw.supports_routing:
             transports.append((ConnectionType.ROUTING, S.CONN_TYPE_ROUTING))
-        preferred = gw.ip_addr == self.session.preferred_gateway_ip
+        preferred = join_endpoint(gw.ip_addr, gw.port) == self.session.last_interface
         for index, (ctype, label) in enumerate(transports):
             if index:
                 imgui.same_line()

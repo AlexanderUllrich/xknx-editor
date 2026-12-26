@@ -27,7 +27,6 @@ from xknx.io.self_description import request_description
 from xknx.knxip.knxip_enum import KNXMedium
 from xknx.telegram import IndividualAddress
 
-from editor_gui import host
 from editor_gui.cemi_diagnostics import DiagnosticCEMIHandler
 from editor_gui.error_text import without_credentials
 from editor_gui.plugins.base import Logger, PluginAPI
@@ -45,13 +44,17 @@ from editor_gui.plugins.connection.connect_errors import connect_failure_reason
 from editor_gui.plugins.connection.controller import (
     TUNNEL_TYPES,
     ConnectionController,
-    join_endpoint,
     parse_connection_type,
 )
 from editor_gui.plugins.connection.discovery import (
     DEFAULT_CONTROLLER_IP as _DEFAULT_CONTROLLER_IP,
 )
-from editor_gui.plugins.connection.discovery import find_by_serial
+from editor_gui.plugins.connection.discovery import (
+    default_transport,
+    find_by_serial,
+    join_endpoint,
+    split_endpoint,
+)
 from editor_gui.plugins.connection.interface import (
     ObservableKNXIPInterfaceThreaded,
     interface_apdu_limit,
@@ -125,16 +128,6 @@ class MissingCredentialsError(ConnectionError):
         self.gateway = gateway
 
 
-def default_transport(gateway: GatewayDescriptor) -> ConnectionType:
-    """The connection type to use for ``gateway`` when none is chosen: TCP tunnelling when it is
-    offered (ETS prefers it for v2 interfaces), else UDP tunnelling, else routing."""
-    if gateway.supports_tunnelling_tcp:
-        return ConnectionType.TUNNELING_TCP
-    if gateway.supports_tunnelling:
-        return ConnectionType.TUNNELING
-    return ConnectionType.ROUTING
-
-
 # The connection settings a connection through another interface replaces while it is open:
 # the gateway's address, the connection type, the scanned gateway, the routing multicast group
 # and the USB interface.
@@ -166,6 +159,12 @@ class ConnectionSession:
     """Manage the live KNX connection shared by the UI thread and the KNX-Async loop."""
 
     _discovery_session = 0
+    _connect_at_startup: bool | None = None
+    skip_startup_connect = False
+    # The discovery context of the start's search while it may still connect; None without one.
+    _startup_search: tuple[int, int] | None = None
+    # The user connected during that search, before the project was open.
+    _chosen_during_startup = False
     _use_project_bus = False
     _configured: tuple[ConfiguredConnection, ...] = ()
     _ip_after_usb = False
@@ -174,16 +173,21 @@ class ConnectionSession:
     # Set in __init__ (see there); the class has them for a session made without it (tests).
     _persist_settings = False
     _use_knx_loop = False
+    _scanning = False
     _reopen_when_idle = False
     # While a lost connection is opened anew: the session and, by target, the failures logged.
     _reopen_failures: tuple[int, dict[str, set[str]]] | None = None
     disconnect_asked = False
     _operation_open = False
     _operation_pending: Future[None] | None = None
+    _operation_asked = False
     _operation_restore: _KeptSettings | None = None
     _project_bus_seen: tuple[int, int] | None = None
     _project_bus: tuple[str, ConnectionType] | None = None
     _project_restore: _KeptSettings | None = None
+    _start_restore: _KeptSettings | None = None
+    _interface: ObservableKNXIPInterfaceThreaded | None = None
+    _usb_opened: UsbTarget | None = None
     _opening: asyncio.Task[None] | None = None
     _busmonitor_task: asyncio.Task[None] | None = None
     _busmonitor_restores = True
@@ -197,7 +201,9 @@ class ConnectionSession:
         *,
         loop: asyncio.AbstractEventLoop | None = None,
         persist_settings: bool = False,
+        home_assistant: bool = False,
     ) -> None:
+        self._home_assistant = home_assistant
         self._loop = loop
         self._api = api
         self._log = Logger(api.log, "connection")
@@ -205,10 +211,14 @@ class ConnectionSession:
         self._controller_ip: str = _DEFAULT_CONTROLLER_IP
         self._connection_type: ConnectionType = ConnectionType.TUNNELING
         self._multicast_group: str = DEFAULT_MCAST_GRP
-        # The gateway the user last connected to; preferred on startup auto-connect.
+        # What the start connects to: the interface used last (``host`` or ``host:port``), else
+        # the found one clicked last (its address), else the first one found.
+        self._last_interface: str | None = None
         self._preferred_gateway_ip: str | None = None
         # The KNX USB interface connected through instead of a gateway (None: a gateway).
         self._usb_target: UsbTarget | None = None
+        # The one the connection was last opened with. The settings can name another one by then.
+        self._usb_opened: UsbTarget | None = None
         self._usb_local_device = False
         self._usb_local_busy = False
         self._usb_domain_busy = False
@@ -278,6 +288,8 @@ class ConnectionSession:
         self._link_up = False
         # The connection being opened, until it is open or has failed; closing cancels it.
         self._opening = None
+        # Held while a connection is closed: who else closes it waits for the end.
+        self._closing = asyncio.Lock()
         # The last attempt to connect, for Retry when it failed; and the configured connection
         # the user chose, and the project's connection in use, to tell what it was made from.
         self._attempt = None
@@ -306,11 +318,14 @@ class ConnectionSession:
 
         # A connection opened for online operations while none was open: through the backbone's
         # Bus Connection, else the one chosen in "Select Connection". How many operations use
-        # it, whether it is open, the open() all of them wait for, the connection settings it
-        # replaces while it is open, the name it is opened as, and the failed attempts.
+        # it, whether it is open, the open() all of them wait for, whether one was opened or the
+        # user asked for it (until then they wait for the connection being opened or closed), the
+        # connection settings it replaces while it is open, the name it is opened as, and the
+        # failed attempts.
         self._operation_users = 0
         self._operation_open = False
         self._operation_pending: Future[None] | None = None
+        self._operation_asked = False
         self._operation_restore: _KeptSettings | None = None
         # Changed connection settings wait for the running bus operation before the open
         # connection opens anew with them.
@@ -383,6 +398,7 @@ class ConnectionSession:
         self._controller_ip = settings.controller_ip
         self._multicast_group = settings.multicast_group
         self._connection_type = settings.connection_type
+        self._last_interface = settings.last_interface
         self._preferred_gateway_ip = settings.preferred_gateway_ip
         self._usb_target = settings.usb_target
         self._usb_addresses = settings.usb_addresses
@@ -390,7 +406,7 @@ class ConnectionSession:
         self._ip_settings = settings.ip_settings
         self._api.connection.use_serial_number = settings.use_serial_number
         self._connect_at_startup = settings.connect_at_startup
-        if self._connect_at_startup is None and host.home_assistant():
+        if self._connect_at_startup is None and self._home_assistant:
             self._connect_at_startup = True  # not asked there
         self._use_project_bus = settings.use_project_bus
         self._configured = settings.configured
@@ -401,8 +417,9 @@ class ConnectionSession:
 
     def _save_current_settings(self) -> None:
         # The settings of their own, not those a connection through the project's Bus
-        # Connection or one opened for operations puts in place while it is open.
-        kept = self._project_restore or self._operation_restore
+        # Connection or one opened for operations puts in place while it is open, nor those of
+        # an interface the start took because the one chosen last did not answer.
+        kept = self._start_restore or self._project_restore or self._operation_restore
         if kept is not None:
             controller_ip, connection_type, _gateway, multicast_group, usb_target = kept
         else:
@@ -417,6 +434,7 @@ class ConnectionSession:
                 controller_ip=controller_ip,
                 multicast_group=multicast_group,
                 connection_type=connection_type,
+                last_interface=self._last_interface,
                 preferred_gateway_ip=self._preferred_gateway_ip,
                 usb_target=usb_target,
                 usb_addresses=self._usb_addresses,
@@ -449,6 +467,7 @@ class ConnectionSession:
                 return
             if not self._usb_devices:
                 return
+            self._take_back_chosen_settings()
             self._usb_target = UsbTarget.of(self._usb_devices[0])
             self.save_settings()
             return
@@ -461,7 +480,7 @@ class ConnectionSession:
             self._usb_target = None
         elif connection_type == self._connection_type:
             return
-        self._connection_type = connection_type
+        self._choose_connection_type(connection_type)
         self.save_settings()
         self._reopen_with_settings()
 
@@ -520,10 +539,12 @@ class ConnectionSession:
                 self._project_restore = changed
             else:
                 self._operation_restore = changed
+            self._note_chosen(address, kept[1])
             self.save_settings()
             return
         self._controller_ip = address
         self._selected_gateway = None
+        self.note_chosen_interface()
         self.save_settings()
         if self._connection_type != ConnectionType.ROUTING:
             self._reopen_with_settings()
@@ -582,8 +603,13 @@ class ConnectionSession:
 
         return submit
 
-    def start_gateway(self, gateway: GatewayDescriptor) -> None:
-        self.connect_to_gateway(gateway, startup=True)
+    def start_gateway(
+        self, gateway: GatewayDescriptor, transport: ConnectionType | None = None
+    ) -> None:
+        if transport is None or transport == default_transport(gateway):
+            self.connect_to_gateway(gateway, startup=True)
+        else:
+            self.connect_to_gateway(gateway, connection_type=transport, startup=True)
 
     def start_ip(self) -> None:
         self.connect(startup=True)
@@ -636,7 +662,13 @@ class ConnectionSession:
         self._multicast_group = value
 
     @property
+    def last_interface(self) -> str | None:
+        """The interface used last, however it was chosen (``host`` or ``host:port``)."""
+        return self._last_interface
+
+    @property
     def preferred_gateway_ip(self) -> str | None:
+        """The address of the found interface clicked last."""
         return self._preferred_gateway_ip
 
     @property
@@ -722,6 +754,31 @@ class ConnectionSession:
     @discovery_session.setter
     def discovery_session(self, value: int) -> None:
         self._discovery_session = value
+
+    def begin_startup_search(self) -> None:
+        """The start looks for an interface to connect to. Until it has one, the open project's
+        Bus Connection, if it is used, is connected instead (also one taken over before)."""
+        self.keep_startup_search()
+        self._project_bus_seen = None
+        self._project_bus = None
+
+    def keep_startup_search(self) -> None:
+        """The start searches, or will search again, unless something is chosen meanwhile."""
+        self._startup_search = self._discovery_context
+
+    def end_startup_search(self) -> None:
+        self._startup_search = None
+
+    @property
+    def _startup_searching(self) -> bool:
+        """Whether the start would still connect by itself to what it finds."""
+        return (
+            self._startup_search is not None
+            and self._startup_search == self._discovery_context
+            and bool(self._connect_at_startup)
+            and not self.skip_startup_connect
+            and self._state.can_connect
+        )
 
     @property
     def found_gateways(self) -> list[GatewayDescriptor]:
@@ -993,7 +1050,8 @@ class ConnectionSession:
         """Connect over ``connection_type`` (UDP or TCP tunnelling); without one, over the type
         set, routing included. ``startup``: the connection made at startup, always a tunnel:
         routing opens without any router there, so the search would not be repeated.
-        ``configured``: the configured connection the address set is from."""
+        ``configured``: the configured connection the address set is from. A tunnel to the address
+        of the project's Bus Connection in use stays the project's."""
         if not self._state.can_connect:
             return
         if self._busmonitor_blocks("connect"):
@@ -1010,14 +1068,24 @@ class ConnectionSession:
                 S.NO_GATEWAY_ADDRESS,
             )
             return
-        self._chosen_connection(startup)
-        self._chosen_configured = configured
+        of_project = (
+            not (startup or routing)
+            and configured is None
+            and self._is_projects_interface(self._controller_ip)
+        )
+        if of_project:
+            self._ip_after_usb = False
+        else:
+            self._chosen_connection(startup)
+            self._chosen_configured = configured
         if connection_type in TUNNEL_TYPES:
             self._connection_type = connection_type
         elif self._connection_type not in TUNNEL_TYPES and (
             startup or self._connection_type != ConnectionType.ROUTING
         ):
             self._connection_type = ConnectionType.TUNNELING
+        if not (startup or of_project):
+            self.note_chosen_interface()
         self._selected_gateway = None
         self._usb_target = None
         self._session += 1
@@ -1037,14 +1105,33 @@ class ConnectionSession:
         startup: bool = False,
     ) -> None:
         """Connect to a scanned gateway over ``connection_type`` (one the gateway offers); without
-        one, TCP tunnelling when available, else UDP tunnelling, else routing. ``startup``: the
+        one, TCP tunnelling when available, else UDP tunnelling, else routing. A tunnel to the
+        interface of the project's Bus Connection in use stays the project's. ``startup``: the
         connection made at startup."""
         if not self._state.can_connect:
             return
         if self._busmonitor_blocks("connect"):
             return
-        self._chosen_connection(startup)
-        self._connection_type = connection_type or default_transport(gateway)
+        endpoint = join_endpoint(gateway.ip_addr, gateway.port)
+        connection_type = connection_type or default_transport(gateway)
+        of_project = (
+            not startup
+            and connection_type in TUNNEL_TYPES
+            and self._is_projects_interface(endpoint)
+        )
+        if of_project:
+            self._ip_after_usb = False
+        else:
+            self._chosen_connection(startup)
+            if startup and self._last_interface not in (None, endpoint):
+                self._keep_chosen_settings()
+            else:
+                self._start_restore = None
+                self._last_interface = endpoint
+            # The start's own choice counts only while none was clicked.
+            if not startup or self._preferred_gateway_ip is None:
+                self._preferred_gateway_ip = gateway.ip_addr
+        self._connection_type = connection_type
         if self._connection_type == ConnectionType.ROUTING:
             self._multicast_group = gateway.multicast_address or DEFAULT_MCAST_GRP
         # With routing only when none is set, for a later change to tunnelling.
@@ -1052,9 +1139,8 @@ class ConnectionSession:
             self._connection_type != ConnectionType.ROUTING
             or not self._controller_ip.strip()
         ):
-            self._controller_ip = join_endpoint(gateway.ip_addr, gateway.port)
+            self._controller_ip = endpoint
         self._selected_gateway = gateway
-        self._preferred_gateway_ip = gateway.ip_addr
         self._usb_target = None
         self._session += 1
         self._retry_on_credentials = False
@@ -1080,6 +1166,7 @@ class ConnectionSession:
         if self._busmonitor_blocks("connect"):
             return
         self._chosen_connection(startup)
+        self._take_back_chosen_settings()
         self._usb_target = (
             device if isinstance(device, UsbTarget) else UsbTarget.of(device)
         )
@@ -1104,7 +1191,8 @@ class ConnectionSession:
         if configured is not None and (
             self._usb_target is not None
             or self._connection_type not in TUNNEL_TYPES
-            or configured.endpoint != self._controller_ip
+            or split_endpoint(configured.endpoint)
+            != split_endpoint(self._controller_ip)
         ):
             # The settings were changed since to something else.
             configured = None
@@ -1170,6 +1258,12 @@ class ConnectionSession:
         self._connection_type = connection_type
         self._multicast_group = attempt.multicast_group
         self._usb_target = attempt.usb_target
+        if (
+            self._start_restore is None
+            and not attempt.of_project
+            and attempt.usb_target is None
+        ):
+            self.note_chosen_interface()
         self._selected_gateway = self._found_again(attempt.gateway)
         self._session += 1
         self._retry_on_credentials = False
@@ -1682,15 +1776,12 @@ class ConnectionSession:
         """Keep the individual address of a connected USB interface that forgets it when
         unplugged, to set it again on the next connect, and where any is plugged in, to find
         that one again among identical ones."""
-        usb, info = self._usb_target, self.usb_info
-        if usb is not None and info is not None and usb.matches(info.device):
-            self._usb_target = replace(usb, path=info.device.path)
-        if (
-            usb is None
-            or usb.keeps_address
-            or info is None
-            or info.individual_address is None
-        ):
+        usb, info = self._usb_opened, self.usb_info
+        if usb is None or info is None:
+            return
+        if self._usb_target is usb:
+            self._usb_target = self._usb_opened = replace(usb, path=info.device.path)
+        if usb.keeps_address or info.individual_address is None:
             return
         address = str(info.individual_address)
         if self._usb_addresses.get(usb.key) != address:
@@ -1714,7 +1805,7 @@ class ConnectionSession:
         if not interrupt and self._operation_blocks("switch connection type"):
             return
         stopping = self._stopping_identification()
-        self._connection_type = connection_type
+        self._choose_connection_type(connection_type)
         self.save_settings()
         self._session += 1
         self._state = ConnectionState.CONNECTING
@@ -1740,9 +1831,11 @@ class ConnectionSession:
         )
 
     async def _connect_async(self, reopen: bool = False) -> None:
-        """Open the connection; ``reopen`` replaces a lost or outdated one, so the open
-        recordings go on. Ends early, without a failure, when the connection is closed
-        meanwhile (:meth:`_disconnect_async`)."""
+        """Open the connection, after closing the one that is open or being opened; ``reopen``
+        replaces a lost or outdated one, so the open recordings go on. Ends early, without a
+        failure, when the connection is closed meanwhile (:meth:`_disconnect_async`)."""
+        if self._opening is not None or self._interface is not None:
+            await self._disconnect_async(reopen=True)
         opening = asyncio.ensure_future(self._open_connection(reopen))
         self._opening = opening
         try:
@@ -1768,7 +1861,7 @@ class ConnectionSession:
             self._state = ConnectionState.DISCONNECTED
             return
         session = self._session
-        usb = self._usb_target
+        usb = self._usb_opened = self._usb_target
         self._attempt = self._current_attempt()
         if not self._told_failures:
             self._log.info(
@@ -2339,7 +2432,7 @@ class ConnectionSession:
     @property
     def opened_for_operations(self) -> bool:
         """Whether the open connection was opened for online operations (it closes after the
-        last of them)."""
+        last of them), also while it closes: an operation started then gets another one."""
         return self._operation_open
 
     def on_main_thread(self, fn: Callable[[], None]) -> None:
@@ -2351,10 +2444,10 @@ class ConnectionSession:
             executor.submit(fn)
 
     def open_for_operation(self) -> Future[None]:
-        """A connection for one more online operation: the open one, else one through the
-        backbone's Bus Connection; when there is none or it fails, the user selects one. Done
-        once it is open, canceled when the user canceled the selection. Each call is balanced
-        by ``release_operation``."""
+        """A connection for one more online operation: the open one, or the one being opened
+        now, else one through the backbone's Bus Connection; when there is none or it fails, the
+        user selects one. Done once a connection is open, whoever opened it, canceled when the
+        user canceled the selection. Each call is balanced by ``release_operation``."""
         self._operation_users += 1
         if self._state == ConnectionState.CONNECTED:
             done: Future[None] = Future()
@@ -2364,12 +2457,48 @@ class ConnectionSession:
             return self._operation_pending
         pending: Future[None] = Future()
         self._operation_pending = pending
+        self._operation_asked = False
         self.select_failures = []
+        self._serve_waiting_operations()
+        return pending
+
+    @property
+    def _connecting_for_operation(self) -> bool:
+        """Whether a connection for operations is being opened (``_operation_connected`` follows)."""
+        return self._operation_restore is not None and not self._operation_open
+
+    @property
+    def _outcome_due(self) -> bool:
+        """Whether the connection is about to be open, failed or closed. Not when it was lost or
+        has failed already: then it is opened anew for as long as it takes."""
+        if self._state != ConnectionState.CONNECTING:
+            return self._state == ConnectionState.DISCONNECTING
+        told = self._told_failures
+        return told is None or (not told and self._lost_since is None)
+
+    def _serve_waiting_operations(self) -> None:
+        """Give the waiting operations the connection that is open by now, whoever opened it.
+        Without one, and with none about to open, connect through the backbone's Bus Connection
+        or ask the user, once (every frame)."""
+        if self._operation_pending is None or self._connecting_for_operation:
+            return
+        if self._state == ConnectionState.CONNECTED:
+            self._end_operation_wait()
+            return
+        if self._operation_asked or self._outcome_due:
+            return
+        if not self._operation_users:
+            self.cancel_select_connection()
+            return
         project = self._api.project
-        bus = project.backbone_bus_connection() if project.is_open else None
-        if bus is None:
+        with project.reading() as held:
+            if not held:
+                return  # it would seem to have no Bus Connection
+            bus = project.backbone_bus_connection() if project.is_open else None
+        self._operation_asked = True
+        if bus is None or self.busmonitor_active:
             self._select_connection()
-            return pending
+            return
         parameter, name = bus
         tunnel = parse_parameter(parameter)
         if tunnel is None:
@@ -2382,7 +2511,12 @@ class ConnectionSession:
                 None,
                 connection_type=self.tunnel_type_of(tunnel),
             )
-        return pending
+
+    def _end_operation_wait(self) -> None:
+        pending, self._operation_pending = self._operation_pending, None
+        self.select_open = False
+        if pending is not None:
+            pending.set_result(None)
 
     def release_operation(self) -> None:
         """An online operation has ended: the connection opened for operations closes after
@@ -2391,17 +2525,23 @@ class ConnectionSession:
         self._close_when_unused()
 
     def _close_when_unused(self) -> None:
-        if self._operation_users or not self._operation_open:
+        if (
+            self._operation_users
+            or not self._operation_open
+            or self._state == ConnectionState.DISCONNECTING
+        ):
             return
-        self._operation_open = False
+        self._restore_connection_settings()
         self._session += 1
         self._state = ConnectionState.DISCONNECTING
         self._log.info("closing the connection opened for the operations")
         self._run_async(self._close_for_operations())
 
     async def _close_for_operations(self) -> None:
-        await self._disconnect_async()
-        await self._on_main_thread(self._restore_connection_settings)
+        try:
+            await self._disconnect_async()
+        finally:
+            self._operation_open = False
 
     def connect_for_operation(
         self,
@@ -2413,8 +2553,9 @@ class ConnectionSession:
     ) -> None:
         """Connect to ``host`` (or the discovered ``gateway``) for the waiting operations, without
         making it the connection the user chose (its settings return when it closes); tunnelled
-        to over ``connection_type``."""
-        self._keep_settings_for_operation()
+        to over ``connection_type``. A connection that is open by now is used instead."""
+        if not self._begin_operation_connect():
+            return
         self._usb_target = None
         if gateway is not None and not gateway.supports_tunnelling:
             self._connection_type = ConnectionType.ROUTING
@@ -2433,8 +2574,10 @@ class ConnectionSession:
 
     def connect_usb_for_operation(self, name: str, device: USBDeviceInfo) -> None:
         """Connect through the KNX USB interface ``device`` for the waiting operations, without
-        making it the connection the user chose."""
-        self._keep_settings_for_operation()
+        making it the connection the user chose. A connection that is open by now is used
+        instead."""
+        if not self._begin_operation_connect():
+            return
         self._usb_target = UsbTarget.of(device)
         self._selected_gateway = None
         self._operation_name = name
@@ -2445,9 +2588,20 @@ class ConnectionSession:
         self._log.info("connecting for an operation", connection=name)
         self._run_async(self._connect_for_operation_async())
 
-    def _keep_settings_for_operation(self) -> None:
+    def _begin_operation_connect(self) -> bool:
         """Keep the connection settings a connection for operations replaces, to restore them
-        when it closes."""
+        when it closes. ``False`` when none can be opened now: one is open, or being opened for
+        operations or closed, or the bus monitor runs."""
+        if self._state == ConnectionState.CONNECTED:
+            self._serve_waiting_operations()
+            return False
+        if (
+            self._connecting_for_operation
+            or self._state == ConnectionState.DISCONNECTING
+            or self._busmonitor_blocks("connect")
+        ):
+            return False
+        self._operation_open = False
         if self._operation_restore is None:
             self._operation_restore = (
                 self._controller_ip,
@@ -2456,6 +2610,7 @@ class ConnectionSession:
                 self._multicast_group,
                 self._usb_target,
             )
+        return True
 
     async def _connect_for_operation_async(self) -> None:
         await self._connect_async()
@@ -2464,13 +2619,9 @@ class ConnectionSession:
         await self._on_main_thread(self._operation_connected)
 
     def _operation_connected(self) -> None:
-        pending = self._operation_pending
         if self._state == ConnectionState.CONNECTED:
-            self._operation_pending = None
-            self.select_open = False
             self._operation_open = True
-            if pending is not None:
-                pending.set_result(None)
+            self._end_operation_wait()
             # The selection or the operations were canceled while it connected: it closes
             # unless used.
             self._close_when_unused()
@@ -2479,11 +2630,12 @@ class ConnectionSession:
             (self._operation_name, self._error_message or S.STATUS_CONNECTION_FAILED)
         )
         self._restore_connection_settings()
-        self._state = ConnectionState.DISCONNECTED
-        self._error_message = None
+        if self._state == ConnectionState.ERROR:
+            self._state = ConnectionState.DISCONNECTED
+            self._error_message = None
         if not self._operation_users:
             self.cancel_select_connection()
-        elif pending is not None:
+        elif self._operation_pending is not None and self._operation_asked:
             self._select_connection()
 
     def _restore_connection_settings(self) -> None:
@@ -2570,7 +2722,12 @@ class ConnectionSession:
 
     async def _disconnect_async(self, reopen: bool = False) -> None:
         """Close the connection, also one that is still being opened; ``reopen`` closes it for
-        a new one, so the open recordings go on."""
+        a new one, so the open recordings go on. Once at a time: whoever ends last would clear a
+        connection opened since."""
+        async with self._closing:
+            await self._close_connection(reopen)
+
+    async def _close_connection(self, reopen: bool) -> None:
         opening, self._opening = self._opening, None
         if opening is not None:
             # Ended first: it would go on opening its interface, beside the next connection.
@@ -2586,6 +2743,10 @@ class ConnectionSession:
             await self._ip_server.stop()
             if self._interface is not None:
                 await self._interface.stop()
+        except Exception:
+            # Closed all the same, only not acknowledged: the new one opens.
+            if not reopen:
+                raise
         finally:
             self._interface = None
             self._gateway_info = None
@@ -2596,8 +2757,13 @@ class ConnectionSession:
                 self._usb_target = None
                 self._ip_after_usb = False
             self._link_up = False
-            if not (reopen and self._state is ConnectionState.CONNECTING):
-                # Else who waits for the new connection would take this for its end.
+            if not (
+                reopen
+                and self._state
+                in (ConnectionState.CONNECTING, ConnectionState.DISCONNECTING)
+            ):
+                # Else who waits for the new connection would take this for its end, and who
+                # disconnected meanwhile still closes it.
                 self._state = ConnectionState.DISCONNECTED
             self._api.connection.set_connection(None, None)
             if was_connected and not reopen:
@@ -2815,7 +2981,12 @@ class ConnectionSession:
         link = self._link_info()
         target = without_credentials(self.busmonitor_target)
         self._log.info("starting bus monitor", target=target, port=port)
-        if self._interface is not None or self._xknx is not None:
+        if (
+            self._interface is not None
+            or self._xknx is not None
+            # An attempt that has opened nothing yet.
+            or self._state is ConnectionState.CONNECTING
+        ):
             try:
                 await self._disconnect_async()
             except Exception as err:
@@ -2942,6 +3113,7 @@ class ConnectionSession:
             self._state = ConnectionState.DISCONNECTED
             self._error_message = None
         if self._scanning:
+            self.begin_startup_search()
             self._run_async(self._autostart_after_scan(self._discovery_context))
         else:
             self.autostart()
@@ -3005,6 +3177,7 @@ class ConnectionSession:
         self._connect_with_credentials()
         self._follow_project_bus_connection()
         self._reopen_once_idle()
+        self._serve_waiting_operations()
 
     @property
     def _can_reopen(self) -> bool:
@@ -3019,7 +3192,7 @@ class ConnectionSession:
             not self._can_reopen
             or self._usb_target is not None
             or self._operation_open
-            or self._operation_pending is not None
+            or self._connecting_for_operation
             or self.busmonitor_active
         ):
             self._reopen_when_idle = False
@@ -3067,12 +3240,15 @@ class ConnectionSession:
         another project, set to Automatic, the setting off). Looked at again when the project
         changed (every frame); an open connection opens anew, not while a bus operation, the bus
         monitor or a connection opened for operations holds it, nor while another thread holds the
-        project, which then seems to have none."""
+        project, which then seems to have none. While the start still searches for an interface,
+        the project's connection is opened in its place, unless the user connected meanwhile."""
         project = self._api.project
         if project.loading:
             return
         seen = (project.generation, project.revision) if project.is_open else (-1, -1)
         if seen == self._project_bus_seen:
+            if not self._scanning:
+                self._chosen_during_startup = False
             return
         if (
             self._api.connection.busy_operation is not None
@@ -3087,6 +3263,12 @@ class ConnectionSession:
             wanted is not None or self._project_restore is None
         ):
             return
+        if wanted is not None and self._chosen_during_startup:
+            # As if chosen after the project was opened: kept until its connection changes.
+            self._chosen_during_startup = False
+            self._project_bus = wanted
+            return
+        starting = wanted is not None and self._startup_searching
         self._discovery_session += 1
         if self._project_restore is None and wanted is not None:
             self._project_restore = (
@@ -3116,6 +3298,10 @@ class ConnectionSession:
                 ) = restore
             self._log.info("connecting through the gateway set in the settings again")
         self._project_bus = wanted
+        if starting:
+            self._retry_on_credentials = False
+            self._credentials_error = None
+            self._state = ConnectionState.CONNECTING
         if self._can_reopen:
             if self._usb_target is not None or wanted is None:
                 # back to a USB interface, or anywhere else: closed and opened anew
@@ -3136,6 +3322,87 @@ class ConnectionSession:
             self._project_bus = None
         else:
             self._project_restore = None
+            if self._startup_searching:
+                self._chosen_during_startup = True
+
+    # --- the interface the user chose last --------------------------------------------------
+
+    def note_chosen_interface(self) -> None:
+        """The user chose the interface set: the next start connects to it. An address set while
+        routing is used is only for a later change to tunnelling."""
+        self._note_chosen(self._controller_ip, self._connection_type)
+
+    def _note_chosen(self, address: str, connection_type: ConnectionType) -> None:
+        self._start_restore = None
+        if connection_type in TUNNEL_TYPES and address.strip():
+            self._last_interface = address.strip()
+
+    def note_configured(self, address: str) -> None:
+        """The user changed the settings: ``address`` is the interface chosen now. Without one the
+        address stays, and only the other settings are the user's."""
+        kept = self._start_restore
+        if address.strip():
+            self.note_chosen_interface()
+        elif kept is not None:
+            self._start_restore = (
+                kept[0],
+                self._connection_type,
+                kept[2],
+                self._multicast_group,
+                None,
+            )
+
+    def _choose_connection_type(self, connection_type: ConnectionType) -> None:
+        """Use ``connection_type``, also for the interface chosen last while the start has taken
+        another one."""
+        self._connection_type = connection_type
+        kept = self._start_restore
+        if kept is not None:
+            self._start_restore = (kept[0], connection_type, *kept[2:])
+
+    def _keep_chosen_settings(self) -> None:
+        """The start connects to another interface than the one chosen last, which did not
+        answer: what the user chose stays saved."""
+        if self._start_restore is None:
+            self._start_restore = (
+                self._controller_ip,
+                self._connection_type,
+                self._selected_gateway,
+                self._multicast_group,
+                self._usb_target,
+            )
+
+    def _take_back_chosen_settings(self) -> None:
+        """The settings the user chose, in place of those of an interface the start took."""
+        restore, self._start_restore = self._start_restore, None
+        if restore is not None:
+            (
+                self._controller_ip,
+                self._connection_type,
+                self._selected_gateway,
+                self._multicast_group,
+                self._usb_target,
+            ) = restore
+
+    def _is_projects_interface(self, address: str) -> bool:
+        """Whether ``address`` is the interface of the project's Bus Connection, while that is in
+        use: a tunnel to it is no choice of the user's own, whose settings stay kept."""
+        project = self._project_configured
+        return (
+            self._project_restore is not None
+            and project is not None
+            and split_endpoint(address) == split_endpoint(project.endpoint)
+        )
+
+    def note_own_settings(self, address: str, multicast_group: str) -> None:
+        """The user set these (empty: unchanged) while the project's Bus Connection may be in use.
+        An address is their own choice, also when it is the project's. A multicast group is kept
+        with their own settings."""
+        if address.strip():
+            self._project_configured = None
+        kept = self._project_restore
+        if kept is not None and multicast_group.strip():
+            self._project_restore = (*kept[:3], multicast_group.strip(), kept[4])
 
     def _apply_block_bus_writes(self) -> None:
         blocked = self._block_bus_writes_setting or self.block_bus_writes_forced

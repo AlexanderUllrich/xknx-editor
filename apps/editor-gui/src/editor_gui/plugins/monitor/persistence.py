@@ -2,6 +2,7 @@
 
 The Group Monitor can keep its telegrams across restarts: they are written under the config dir in
 a folder per project (so each project reloads its own log) and bounded by an optional size in MB.
+Telegrams recorded before the first project opens go to that project.
 """
 
 from __future__ import annotations
@@ -11,7 +12,7 @@ import time
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from editor_gui.plugins.backups.store import project_folder
 from editor_gui.plugins.monitor.records import LogState, MonitorRecord, TelegramLog
@@ -163,19 +164,22 @@ class LogSaver:
         path: Path,
         max_file_mb: int,
         previous: Path | None = None,
+        keep: Literal["nothing", "unsaved", "all"] = "nothing",
         going_on: Callable[[], list[MonitorRecord]] = list,
     ) -> None:
-        """Replace the log with the records in ``path``, followed by those of ``going_on`` (see
-        :meth:`MonitorService.going_on`). Telegrams recorded since the last write still go to
-        ``previous``, the file the log belonged to until now."""
+        """Replace the log with the records in ``path``. Telegrams recorded since the last write
+        still go to ``previous``, the file the log belonged to until now. With ``keep`` records
+        of the log stay after those in ``path`` (see :meth:`TelegramLog.replace`), and the next
+        save writes both; without any that stay, the entries of ``going_on`` follow (see
+        :meth:`MonitorService.going_on`)."""
         with self._lock:
             self._finish()
             try:
                 records = self._read(path)
             except OSError:  # not even renamed: the next write tries that again
                 records = []
-            old = self._log.replace([*records, *going_on()])
-            self._saved = (path, old.state, max_file_mb)
+            old = self._log.replace(records, keep, going_on())
+            self._saved = None if old.kept else (path, old.state, max_file_mb)
             if previous is not None and old.unsaved:
                 self._store(old.records, previous, max_file_mb)
 
@@ -210,7 +214,7 @@ class LogSaver:
         if not self._store(records, path, max_file_mb, pause):
             return False
         self._saved = target
-        self._log.mark_saved(state)
+        self._log.mark_saved(state, in_project=True)
         return True
 
     def _store(
@@ -306,9 +310,8 @@ class ProjectLog:
             self._persist = False
             self._save_setting("persist", False)
             return
-        # Turn on: bind to the open project and keep what is recorded. An empty log is seeded
-        # from the project's persisted file; a non-empty one (telegrams recorded before the user
-        # switched persistence on) is written out, not discarded.
+        # Turn on: bind to the open project. Its persisted telegrams come first, then what is
+        # recorded already, and both are written out.
         self._persist = True
         self._save_setting("persist", True)
         current = self._current_project()
@@ -316,10 +319,10 @@ class ProjectLog:
             self._owner_guid = ""
             return
         self._owner_guid, self._owner_name = current
-        if len(self._log) == 0:
-            self._saver.restore(group_file(*current), self._max_file_mb)
-        else:
-            self.flush_current()
+        self._saver.restore(
+            group_file(*current), self._max_file_mb, None, "all", self._going_on
+        )
+        self.flush_current()
         self._last_autosave = time.monotonic()
 
     def set_max_file_mb(self, value: int) -> None:
@@ -385,7 +388,8 @@ class ProjectLog:
         guid, name = current
         if guid != self._owner_guid:
             # A different project is open now: adopt it and load its persisted telegrams. Those
-            # recorded since the last project closed are still its own.
+            # recorded since the last project closed are still its own. Without a last project
+            # they belong to this one.
             previous = (
                 group_file(self._owner_guid, self._owner_name)
                 if self._owner_guid
@@ -393,7 +397,11 @@ class ProjectLog:
             )
             self._owner_guid, self._owner_name = guid, name
             self._saver.restore(
-                group_file(guid, name), self._max_file_mb, previous, self._going_on
+                group_file(guid, name),
+                self._max_file_mb,
+                previous,
+                "unsaved" if previous is None else "nothing",
+                self._going_on,
             )
             self._last_autosave = time.monotonic()
             return
